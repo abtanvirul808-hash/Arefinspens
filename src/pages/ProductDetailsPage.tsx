@@ -42,7 +42,7 @@ export const ProductDetailsPage: React.FC = () => {
     demoUser,
     isCustomerSignedIn,
     isFirebaseAdmin,
-    loginCustomerWithGoogle,
+    setIsAuthModalOpen,
   } = useStore();
 
   const product =
@@ -745,11 +745,7 @@ export const ProductDetailsPage: React.FC = () => {
               }
               if (!isCustomerSignedIn) {
                 pendingAutoSubmitRef.current = true;
-                const authRes = await loginCustomerWithGoogle();
-                if (!authRes.ok) {
-                  pendingAutoSubmitRef.current = false;
-                  setRatingError(authRes.error || 'Google sign-in is required to rate.');
-                }
+                setIsAuthModalOpen(true);
                 return;
               }
               setIsSubmittingRating(true);
@@ -837,7 +833,7 @@ export const ProductDetailsPage: React.FC = () => {
                   {isSubmittingRating
                     ? 'Saving...'
                     : !isCustomerSignedIn
-                    ? 'Sign in with Google & Submit'
+                    ? 'Sign in & Submit Rating'
                     : myExistingRating
                     ? 'Update Rating'
                     : 'Submit Rating'}

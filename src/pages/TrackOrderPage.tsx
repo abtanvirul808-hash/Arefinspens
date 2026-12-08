@@ -97,8 +97,8 @@ export const TrackOrderPage: React.FC = () => {
         </h1>
         <p className="text-sm sm:text-base text-[var(--text-secondary)]">
           {isCustomerSignedIn && demoUser
-            ? `Showing private orders for ${demoUser.email}. Enter your Order ID and Phone Number or pick from your saved orders below.`
-            : 'Sign in with the Google account you used to place your order to view your private order history and live delivery updates.'}
+            ? `Showing private orders for ${demoUser.username ? `@${demoUser.username} · ` : ''}${demoUser.email}. Enter your Order ID and Phone Number or pick from your saved orders below.`
+            : 'Sign in with your account or Google to view your private order history and live delivery updates.'}
         </p>
         {isAdmin && (
           <p className="text-xs text-[var(--text-muted)]">
@@ -126,7 +126,7 @@ export const TrackOrderPage: React.FC = () => {
             </h2>
             <p className="text-sm text-[var(--text-secondary)]">
               Orders are strictly private — only you and the store admin can access them. Sign in
-              with Google to check your order status.
+              or create an account to check your order status.
             </p>
           </div>
           <button
@@ -134,7 +134,7 @@ export const TrackOrderPage: React.FC = () => {
             onClick={() => setIsAuthModalOpen(true)}
             className="min-h-[44px] px-6 py-3 rounded-xl text-sm font-semibold text-[var(--accent-cta-text)] cta-glow-red"
           >
-            Sign In with Google
+            Sign In / Create Account
           </button>
         </div>
       ) : (

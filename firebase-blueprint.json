@@ -211,6 +211,60 @@
         "channels",
         "updatedAt"
       ]
+    },
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private authenticated customer profile containing first/last name, username, phone, email, and student class (5, 6, 7, or 8).",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "firstName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "lastName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "fullName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "username": { "type": "string", "minLength": 3, "maxLength": 24, "pattern": "^[a-z0-9_]+$" },
+        "email": { "type": "string", "minLength": 3, "maxLength": 200 },
+        "phone": { "type": "string", "maxLength": 20 },
+        "studentClass": { "type": "string", "enum": ["5", "6", "7", "8"] },
+        "authProvider": { "type": "string", "enum": ["password", "google"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "uid",
+        "firstName",
+        "lastName",
+        "fullName",
+        "email",
+        "authProvider",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "UsernameLookup": {
+      "title": "UsernameLookup",
+      "description": "Unique username index document (list disabled) mapping lowercase username to sign-in email and owner uid for username-based login and duplicate-username checks.",
+      "type": "object",
+      "properties": {
+        "username": { "type": "string", "minLength": 3, "maxLength": 24, "pattern": "^[a-z0-9_]+$" },
+        "email": { "type": "string", "minLength": 3, "maxLength": 200 },
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["username", "email", "uid", "createdAt"]
+    },
+    "UserMfaConfig": {
+      "title": "UserMfaConfig",
+      "description": "Strictly owner-only Two-Factor Authentication (TOTP authenticator + SHA-256 hashed backup recovery codes) document.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "enabled": { "type": "boolean" },
+        "totpSecret": { "type": "string", "minLength": 16, "maxLength": 64, "pattern": "^[A-Z2-7]+$" },
+        "backupCodeHashes": { "type": "array" },
+        "enabledAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "enabled", "totpSecret", "backupCodeHashes", "enabledAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -220,11 +274,23 @@
     },
     "/productRatings/{ratingId}": {
       "schema": { "$ref": "#/entities/ProductRating" },
-      "description": "Publicly readable customer star ratings & optional reviews; verified signed-in customers may create, update, or delete only their own composite-keyed rating ({productId}__{uid})."
+      "description": "Publicly readable customer star ratings & optional reviews; authenticated customers may create, update, or delete only their own composite-keyed rating ({productId}__{uid})."
     },
     "/orders/{orderId}": {
       "schema": { "$ref": "#/entities/Order" },
-      "description": "Customer orders isolated strictly to the placing user (userId == auth.uid or userEmail == auth.token.email) and verified admins."
+      "description": "Customer orders isolated strictly to the placing user (userId == auth.uid or verified userEmail == auth.token.email) and verified admins."
+    },
+    "/users/{uid}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Customer profile records readable and writable strictly by the owning authenticated user or verified admin."
+    },
+    "/usernames/{username}": {
+      "schema": { "$ref": "#/entities/UsernameLookup" },
+      "description": "Direct-get-only unique username registry (collection listing blocked) used to prevent duplicate usernames and resolve username login."
+    },
+    "/userMfa/{uid}": {
+      "schema": { "$ref": "#/entities/UserMfaConfig" },
+      "description": "Strictly owner-only 2FA TOTP configuration and hashed backup recovery codes."
     },
     "/meta/chatWidget": {
       "schema": { "$ref": "#/entities/ChatWidgetConfig" },

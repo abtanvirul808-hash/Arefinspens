@@ -767,9 +767,18 @@ export const CataloguePage: React.FC = () => {
               </div>
             )
           ) : (
-            <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-5 sm:gap-6">
+            <div
+              key={`${selectedCategory}-${sortBy}`}
+              className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-5 sm:gap-6"
+            >
               {filteredProducts.map((product, idx) => (
-                <ProductCard key={product.id} product={product} priority={idx < 3} />
+                <div
+                  key={product.id}
+                  className="animate-card-pop flex [&>*]:w-full"
+                  style={{ animationDelay: `${Math.min(idx, 8) * 35}ms` }}
+                >
+                  <ProductCard product={product} priority={idx < 3} />
+                </div>
               ))}
             </div>
           )}

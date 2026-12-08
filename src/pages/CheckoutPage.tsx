@@ -77,6 +77,14 @@ export const CheckoutPage: React.FC = () => {
       if (demoUser.phone) {
         setPhone((prev) => prev || demoUser.phone);
       }
+      if (
+        demoUser.studentClass === '5' ||
+        demoUser.studentClass === '6' ||
+        demoUser.studentClass === '7'
+      ) {
+        const cls = demoUser.studentClass;
+        setAcademyClass((prev) => prev || cls);
+      }
       setFormError((prev) => (prev.toLowerCase().includes('sign in') ? '' : prev));
     } else {
       setEmail('');
@@ -112,7 +120,7 @@ export const CheckoutPage: React.FC = () => {
     if (submittingOrder) return;
 
     if (!isCustomerSignedIn || !demoUser) {
-      failValidation('Please sign in with your Google account before placing an order.');
+      failValidation('Please sign in or create an account before placing an order.');
       setIsAuthModalOpen(true);
       return;
     }
@@ -457,7 +465,7 @@ export const CheckoutPage: React.FC = () => {
             <Lock className="w-5 h-5 text-amber-500 shrink-0 mt-0.5" />
             <div className="space-y-0.5">
               <p className="text-sm font-semibold text-[var(--text-main)]">
-                Sign in with Google required to place an order
+                Sign in or create an account to place an order
               </p>
               <p className="text-xs text-[var(--text-secondary)]">
                 Your order stays private to your account and receives a sequential Order ID ({orderNumber}).
@@ -469,7 +477,7 @@ export const CheckoutPage: React.FC = () => {
             onClick={() => setIsAuthModalOpen(true)}
             className="min-h-[44px] px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold text-[var(--accent-cta-text)] cta-glow-red shrink-0"
           >
-            Sign In with Google
+            Sign In / Create Account
           </button>
         </div>
       )}
@@ -556,7 +564,7 @@ export const CheckoutPage: React.FC = () => {
                     type="email"
                     readOnly
                     value={isCustomerSignedIn ? email : ''}
-                    placeholder="Sign in with Google to link your email"
+                    placeholder="Sign in to link your account email"
                     className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl bg-[var(--bg-secondary)] border border-[var(--border-subtle)] text-sm text-[var(--text-secondary)] focus:outline-none cursor-default"
                   />
                   {!isCustomerSignedIn && (

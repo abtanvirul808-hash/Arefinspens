@@ -1,19 +1,28 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
+import QRCode from 'qrcode';
 import {
+  AlertTriangle,
   ArrowRight,
+  Check,
   CheckCircle2,
+  Copy,
+  Eye,
+  EyeOff,
+  KeyRound,
   LogOut,
   Minus,
   Pencil,
   Plus,
+  ShieldCheck,
+  ShieldOff,
   ShoppingBag,
   Trash2,
   User,
   X,
 } from 'lucide-react';
-import { useStore } from '../context/StoreContext';
+import { MfaEnrollmentDraft, useStore } from '../context/StoreContext';
 import { getColorAvailableCount, isOtherProduct } from '../data/products';
-import { AccentThemeColor } from '../types';
+import { AccentThemeColor, StudentClassLevel } from '../types';
 import { CartItemVariantEditor } from './CartItemVariantEditor';
 import { SafeImage } from './SafeImage';
 
@@ -554,55 +563,352 @@ export const SettingsPanel: React.FC = () => {
   );
 };
 
+const CLASS_OPTIONS: StudentClassLevel[] = ['5', '6', '7', '8'];
+
+const GoogleMark: React.FC = () => (
+  <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+    <path
+      fill="#4285F4"
+      d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z"
+    />
+    <path
+      fill="#34A853"
+      d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24Z"
+    />
+    <path
+      fill="#FBBC05"
+      d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14Z"
+    />
+    <path
+      fill="#EA4335"
+      d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96Z"
+    />
+  </svg>
+);
+
 export const AuthModal: React.FC = () => {
   const {
     isAuthModalOpen,
     setIsAuthModalOpen,
     demoUser,
     isCustomerSignedIn,
+    registerCustomerWithEmail,
+    loginCustomerWithCredentials,
+    checkUsernameAvailability,
     loginCustomerWithGoogle,
     logoutDemoUser,
+    is2faEnabled,
+    mfaBackupCodesRemaining,
+    pendingMfaChallenge,
+    prepare2faSetup,
+    enable2fa,
+    disable2fa,
+    verify2faChallenge,
+    cancel2faChallenge,
     wishlist,
     orders,
     navigate,
   } = useStore();
 
   const [mode, setMode] = useState<'login' | 'register'>('login');
+
+  // Login form state
+  const [identifier, setIdentifier] = useState('');
+  const [loginPassword, setLoginPassword] = useState('');
+  const [showLoginPassword, setShowLoginPassword] = useState(false);
+
+  // Create Account form state
+  const [firstName, setFirstName] = useState('');
+  const [lastName, setLastName] = useState('');
+  const [username, setUsername] = useState('');
+  const [email, setEmail] = useState('');
   const [phone, setPhone] = useState('');
+  const [studentClass, setStudentClass] = useState<StudentClassLevel>('5');
+  const [registerPassword, setRegisterPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [showRegisterPassword, setShowRegisterPassword] = useState(false);
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
+  const [setup2faAfterRegister, setSetup2faAfterRegister] = useState(false);
+
+  // 2FA verification & enrollment UI state
+  const [mfaChallengeCode, setMfaChallengeCode] = useState('');
+  const [mfaDraft, setMfaDraft] = useState<MfaEnrollmentDraft | null>(null);
+  const [mfaQrDataUrl, setMfaQrDataUrl] = useState<string>('');
+  const [mfaSetupCode, setMfaSetupCode] = useState('');
+  const [mfaDisableMode, setMfaDisableMode] = useState(false);
+  const [mfaDisableCode, setMfaDisableCode] = useState('');
+  const [copiedSecret, setCopiedSecret] = useState(false);
+  const [copiedBackupCodes, setCopiedBackupCodes] = useState(false);
+
+  const [usernameExistsNotice, setUsernameExistsNotice] = useState<string | null>(null);
+  const [accountConflict, setAccountConflict] = useState<'username' | 'email' | 'both' | null>(null);
   const [loading, setLoading] = useState(false);
+  const [googleLoading, setGoogleLoading] = useState(false);
   const [error, setError] = useState('');
+
+  useEffect(() => {
+    let active = true;
+    if (!mfaDraft?.otpAuthUri) {
+      setMfaQrDataUrl('');
+      return;
+    }
+    void QRCode.toDataURL(mfaDraft.otpAuthUri, {
+      width: 184,
+      margin: 1,
+      color: { dark: '#09090b', light: '#ffffff' },
+    })
+      .then((url) => {
+        if (active) setMfaQrDataUrl(url);
+      })
+      .catch(() => {
+        if (active) setMfaQrDataUrl('');
+      });
+    return () => {
+      active = false;
+    };
+  }, [mfaDraft?.otpAuthUri]);
 
   if (!isAuthModalOpen) return null;
 
-  const handleGoogleAuth = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (loading) return;
+  const startMfaSetup = () => {
+    const draft = prepare2faSetup();
+    if (!draft) return;
     setError('');
+    setMfaSetupCode('');
+    setMfaDisableMode(false);
+    setMfaDraft(draft);
+  };
+
+  const handleCloseModal = () => {
+    if (pendingMfaChallenge) {
+      setMfaChallengeCode('');
+      void cancel2faChallenge();
+      return;
+    }
+    setMfaDraft(null);
+    setMfaDisableMode(false);
+    setMfaDisableCode('');
+    setMfaSetupCode('');
+    setError('');
+    setIsAuthModalOpen(false);
+  };
+
+  const handleUsernameBlur = async () => {
+    const cleaned = username.trim().replace(/^@+/, '').toLowerCase();
+    if (cleaned.length < 3 || !/^[a-z0-9_]{3,24}$/.test(cleaned)) {
+      setUsernameExistsNotice(null);
+      return;
+    }
+    const check = await checkUsernameAvailability(cleaned);
+    if (!check.available) {
+      setUsernameExistsNotice(
+        `An account with username "@${check.normalized}" already exists. Please sign in or pick a different username.`
+      );
+      setAccountConflict('username');
+    } else {
+      setUsernameExistsNotice(null);
+      if (accountConflict === 'username') {
+        setAccountConflict(null);
+        setError('');
+      }
+    }
+  };
+
+  const handleLoginSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (loading || googleLoading) return;
+    setError('');
+    setAccountConflict(null);
     setLoading(true);
     try {
-      const res = await loginCustomerWithGoogle(phone);
+      const res = await loginCustomerWithCredentials(identifier, loginPassword);
       if (!res.ok) {
-        setError(res.error || 'Could not sign in with Google.');
+        setError(res.error || 'Could not sign in right now.');
+      } else {
+        setLoginPassword('');
+        setMfaChallengeCode('');
       }
     } finally {
       setLoading(false);
     }
   };
 
+  const handleRegisterSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (loading || googleLoading) return;
+    setError('');
+    setAccountConflict(null);
+
+    if (registerPassword !== confirmPassword) {
+      setError('Passwords do not match. Please re-enter the same password.');
+      return;
+    }
+
+    setLoading(true);
+    try {
+      const res = await registerCustomerWithEmail(
+        {
+          firstName,
+          lastName,
+          username,
+          email,
+          phone,
+          studentClass,
+          password: registerPassword,
+        },
+        { keepModalOpenFor2fa: setup2faAfterRegister }
+      );
+      if (!res.ok) {
+        setError(res.error || 'Could not create your account right now.');
+        if (
+          res.conflictType === 'username' ||
+          res.conflictType === 'email' ||
+          res.conflictType === 'both'
+        ) {
+          setAccountConflict(res.conflictType);
+        }
+      } else {
+        setRegisterPassword('');
+        setConfirmPassword('');
+        setUsernameExistsNotice(null);
+        if (setup2faAfterRegister) {
+          setSetup2faAfterRegister(false);
+          startMfaSetup();
+        }
+      }
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleGoogleAuth = async () => {
+    if (loading || googleLoading) return;
+    setError('');
+    setAccountConflict(null);
+    setGoogleLoading(true);
+    try {
+      const res = await loginCustomerWithGoogle(phone);
+      if (!res.ok) {
+        setError(res.error || 'Could not sign in with Google.');
+      } else {
+        setMfaChallengeCode('');
+      }
+    } finally {
+      setGoogleLoading(false);
+    }
+  };
+
+  const handleVerifyChallengeSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (loading) return;
+    setError('');
+    setLoading(true);
+    try {
+      const res = await verify2faChallenge(mfaChallengeCode);
+      if (!res.ok) {
+        setError(res.error || 'Invalid verification code.');
+      } else {
+        setMfaChallengeCode('');
+      }
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleConfirmEnable2fa = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!mfaDraft || loading) return;
+    setError('');
+    setLoading(true);
+    try {
+      const res = await enable2fa(mfaDraft.secret, mfaSetupCode, mfaDraft.backupCodes);
+      if (!res.ok) {
+        setError(res.error || 'Could not verify code.');
+      } else {
+        setMfaDraft(null);
+        setMfaSetupCode('');
+      }
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleConfirmDisable2fa = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (loading) return;
+    setError('');
+    setLoading(true);
+    try {
+      const res = await disable2fa(mfaDisableCode);
+      if (!res.ok) {
+        setError(res.error || 'Could not disable 2FA.');
+      } else {
+        setMfaDisableMode(false);
+        setMfaDisableCode('');
+      }
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleCopyText = async (text: string, type: 'secret' | 'backup') => {
+    try {
+      await navigator.clipboard.writeText(text);
+      if (type === 'secret') {
+        setCopiedSecret(true);
+        window.setTimeout(() => setCopiedSecret(false), 1600);
+      } else {
+        setCopiedBackupCodes(true);
+        window.setTimeout(() => setCopiedBackupCodes(false), 1600);
+      }
+    } catch {
+      // Clipboard fallback unavailable
+    }
+  };
+
+  const switchToLoginWithHint = () => {
+    setMode('login');
+    if (accountConflict === 'email' && email.trim()) {
+      setIdentifier(email.trim().toLowerCase());
+    } else if (username.trim()) {
+      setIdentifier(username.trim().replace(/^@+/, '').toLowerCase());
+    } else if (email.trim()) {
+      setIdentifier(email.trim().toLowerCase());
+    }
+    setError('');
+    setAccountConflict(null);
+  };
+
+  const activeConflictBanner =
+    accountConflict || usernameExistsNotice
+      ? error || usernameExistsNotice
+      : null;
+
   return (
-    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4" role="dialog" aria-modal="true" aria-label="Account">
+    <div
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Account"
+    >
       <div
         className="animate-backdrop-in fixed inset-0 bg-black/75 backdrop-blur-sm"
-        onClick={() => setIsAuthModalOpen(false)}
+        onClick={handleCloseModal}
       />
-      <div className="animate-modal-in relative z-10 w-full sm:max-w-md rounded-t-2xl sm:rounded-2xl border border-accent/45 bg-white dark:bg-[var(--bg-input)] p-4 sm:p-6 pb-[max(1.25rem,env(safe-area-inset-bottom))] shadow-2xl space-y-5 max-h-[90dvh] overflow-y-auto">
+      <div className="animate-modal-in relative z-10 w-full sm:max-w-md rounded-t-2xl sm:rounded-2xl border border-accent/45 bg-white dark:bg-[var(--bg-input)] p-4 sm:p-6 pb-[max(1.25rem,env(safe-area-inset-bottom))] shadow-2xl space-y-4 max-h-[92dvh] overflow-y-auto">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2.5">
             <div className="w-9 h-9 rounded-full bg-accent/15 border border-accent/40 flex items-center justify-center text-accent-bright">
-              <User className="w-4 h-4" />
+              {pendingMfaChallenge ? (
+                <ShieldCheck className="w-4 h-4" />
+              ) : (
+                <User className="w-4 h-4" />
+              )}
             </div>
             <h2 className="font-display text-lg font-bold text-[var(--text-main)]">
-              {isCustomerSignedIn && demoUser
+              {pendingMfaChallenge
+                ? 'Two-Factor Verification'
+                : isCustomerSignedIn && demoUser
                 ? 'Customer Account'
                 : mode === 'login'
                 ? 'Sign In to Arefin Mart'
@@ -611,7 +917,7 @@ export const AuthModal: React.FC = () => {
           </div>
           <button
             type="button"
-            onClick={() => setIsAuthModalOpen(false)}
+            onClick={handleCloseModal}
             className="w-10 h-10 sm:w-8 sm:h-8 rounded-full border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-main)] inline-flex items-center justify-center"
             aria-label="Close account dialog"
           >
@@ -619,20 +925,294 @@ export const AuthModal: React.FC = () => {
           </button>
         </div>
 
-        {isCustomerSignedIn && demoUser ? (
+        {pendingMfaChallenge ? (
+          <form onSubmit={handleVerifyChallengeSubmit} className="space-y-4" noValidate>
+            <div className="p-3.5 rounded-xl border border-accent/35 bg-accent/5 space-y-1">
+              <p className="text-xs font-semibold text-[var(--text-main)]">
+                2FA Code Required for {pendingMfaChallenge.email}
+              </p>
+              <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
+                Open your Authenticator app (Google Authenticator, Authy, or Microsoft Authenticator)
+                and enter the 6-digit code, or enter a saved 8-character backup code.
+              </p>
+            </div>
+
+            <div>
+              <label
+                htmlFor="auth-2fa-challenge-code"
+                className="block text-xs font-medium text-[var(--text-secondary)] mb-1"
+              >
+                6-Digit Code or Backup Code *
+              </label>
+              <input
+                id="auth-2fa-challenge-code"
+                type="text"
+                autoComplete="one-time-code"
+                autoFocus
+                required
+                value={mfaChallengeCode}
+                onChange={(e) => setMfaChallengeCode(e.target.value)}
+                placeholder="123456 or XXXX-XXXX"
+                className="w-full min-h-[44px] px-3.5 py-2 rounded-xl bg-[var(--bg-input)] border border-[var(--border-subtle)] text-center text-base font-mono-num tracking-widest text-[var(--text-main)] focus:outline-none focus:border-accent"
+              />
+            </div>
+
+            {error && (
+              <p className="text-xs font-medium text-rose-500 bg-rose-500/10 border border-rose-500/35 rounded-xl px-3 py-2">
+                {error}
+              </p>
+            )}
+
+            <div className="space-y-2">
+              <button
+                type="submit"
+                disabled={loading}
+                className="w-full min-h-[44px] py-2.5 px-4 rounded-xl text-sm font-semibold text-[var(--accent-cta-text)] cta-glow-red disabled:opacity-60"
+              >
+                {loading ? 'Verifying Code...' : 'Verify & Sign In'}
+              </button>
+              <button
+                type="button"
+                onClick={() => void cancel2faChallenge()}
+                className="w-full min-h-[40px] py-2 px-4 rounded-xl border border-[var(--border-subtle)] text-xs font-semibold text-[var(--text-secondary)] hover:text-[var(--text-main)]"
+              >
+                Cancel &amp; Sign Out
+              </button>
+            </div>
+          </form>
+        ) : isCustomerSignedIn && demoUser ? (
           <div className="space-y-4">
-            <div className="p-4 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-card)] space-y-1.5">
-              <p className="text-sm font-semibold text-[var(--text-main)]">{demoUser.name}</p>
+            <div className="p-4 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-card)] space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-sm font-semibold text-[var(--text-main)]">{demoUser.name}</p>
+                {demoUser.studentClass && (
+                  <span className="px-2 py-0.5 rounded-md border border-accent/40 bg-accent/10 text-[11px] font-semibold text-accent dark:text-accent-bright">
+                    Class {demoUser.studentClass}
+                  </span>
+                )}
+              </div>
+              {demoUser.username && (
+                <p className="text-xs font-mono-num text-accent dark:text-accent-bright">
+                  @{demoUser.username}
+                </p>
+              )}
               <p className="text-xs text-[var(--text-secondary)]">{demoUser.email}</p>
+              {demoUser.phone && (
+                <p className="text-xs font-mono-num text-[var(--text-secondary)]">
+                  Phone: {demoUser.phone}
+                </p>
+              )}
               <div className="flex items-center gap-2 pt-1 text-xs text-[var(--text-muted)]">
                 <span>My orders: {orders.length}</span>
                 <span aria-hidden="true">·</span>
                 <span>Wishlist: {wishlist.length}</span>
               </div>
             </div>
-            <p className="text-xs text-[var(--text-muted)]">
-              Your orders are private to your account — only you and the store admin can view them.
-            </p>
+
+            {/* Two-Factor Authentication (2FA) Card */}
+            <div className="p-4 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-card)] space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <KeyRound className="w-4 h-4 text-accent dark:text-accent-bright" />
+                  <span className="text-xs font-bold text-[var(--text-main)]">
+                    Two-Factor Authentication (2FA)
+                  </span>
+                </div>
+                <span
+                  className={`px-2 py-0.5 rounded-md text-[10px] font-semibold border ${
+                    is2faEnabled
+                      ? 'border-emerald-500/45 bg-emerald-500/15 text-emerald-500'
+                      : 'border-[var(--border-subtle)] bg-[var(--bg-secondary)] text-[var(--text-muted)]'
+                  }`}
+                >
+                  {is2faEnabled ? 'Enabled' : 'Off'}
+                </span>
+              </div>
+
+              {mfaDraft ? (
+                <form onSubmit={handleConfirmEnable2fa} className="space-y-3 pt-1" noValidate>
+                  <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
+                    1. Scan this QR code with Google Authenticator, Authy, or Microsoft
+                    Authenticator (or copy the key below).
+                  </p>
+
+                  {mfaQrDataUrl && (
+                    <div className="flex justify-center">
+                      <img
+                        src={mfaQrDataUrl}
+                        alt="2FA Authenticator QR Code"
+                        className="w-40 h-40 rounded-xl bg-white p-2 border border-[var(--border-subtle)]"
+                      />
+                    </div>
+                  )}
+
+                  <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-[var(--bg-input)] border border-[var(--border-subtle)]">
+                    <span className="text-[11px] font-mono-num text-[var(--text-main)] truncate select-all">
+                      {mfaDraft.secret}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => void handleCopyText(mfaDraft.secret, 'secret')}
+                      className="text-[11px] font-semibold text-accent dark:text-accent-bright inline-flex items-center gap-1 shrink-0"
+                    >
+                      {copiedSecret ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+                      <span>{copiedSecret ? 'Copied' : 'Copy Key'}</span>
+                    </button>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[11px] font-semibold text-[var(--text-secondary)]">
+                        2. Save Backup Recovery Codes
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void handleCopyText(mfaDraft.backupCodes.join('\n'), 'backup')
+                        }
+                        className="text-[11px] font-semibold text-accent dark:text-accent-bright inline-flex items-center gap-1"
+                      >
+                        {copiedBackupCodes ? (
+                          <Check className="w-3 h-3" />
+                        ) : (
+                          <Copy className="w-3 h-3" />
+                        )}
+                        <span>{copiedBackupCodes ? 'Copied' : 'Copy All'}</span>
+                      </button>
+                    </div>
+                    <div className="grid grid-cols-2 gap-1.5 p-2 rounded-lg bg-[var(--bg-input)] border border-[var(--border-subtle)]">
+                      {mfaDraft.backupCodes.map((bcode) => (
+                        <span
+                          key={bcode}
+                          className="text-[11px] font-mono-num text-center text-[var(--text-main)] select-all"
+                        >
+                          {bcode}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="auth-2fa-enable-code"
+                      className="block text-xs font-medium text-[var(--text-secondary)] mb-1"
+                    >
+                      3. Enter 6-digit code from app to confirm *
+                    </label>
+                    <input
+                      id="auth-2fa-enable-code"
+                      type="text"
+                      inputMode="numeric"
+                      autoComplete="one-time-code"
+                      required
+                      value={mfaSetupCode}
+                      onChange={(e) => setMfaSetupCode(e.target.value)}
+                      placeholder="123456"
+                      className="w-full min-h-[40px] px-3 py-2 rounded-xl bg-[var(--bg-input)] border border-[var(--border-subtle)] text-center text-sm font-mono-num tracking-widest text-[var(--text-main)] focus:outline-none focus:border-accent"
+                    />
+                  </div>
+
+                  {error && (
+                    <p className="text-xs font-medium text-rose-500 bg-rose-500/10 border border-rose-500/35 rounded-xl px-3 py-2">
+                      {error}
+                    </p>
+                  )}
+
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMfaDraft(null);
+                        setMfaSetupCode('');
+                        setError('');
+                      }}
+                      className="py-2 px-3 rounded-xl border border-[var(--border-subtle)] text-xs font-semibold text-[var(--text-secondary)]"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={loading}
+                      className="py-2 px-3 rounded-xl text-xs font-semibold text-[var(--accent-cta-text)] cta-glow-red disabled:opacity-60"
+                    >
+                      {loading ? 'Activating...' : 'Enable 2FA'}
+                    </button>
+                  </div>
+                </form>
+              ) : is2faEnabled ? (
+                <div className="space-y-2.5">
+                  <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
+                    Your account requires a 6-digit authenticator code whenever signing in from a
+                    new session. ({mfaBackupCodesRemaining} backup codes remaining)
+                  </p>
+                  {mfaDisableMode ? (
+                    <form onSubmit={handleConfirmDisable2fa} className="space-y-2.5" noValidate>
+                      <input
+                        type="text"
+                        autoComplete="one-time-code"
+                        value={mfaDisableCode}
+                        onChange={(e) => setMfaDisableCode(e.target.value)}
+                        placeholder="Enter 6-digit code or backup code"
+                        className="w-full min-h-[38px] px-3 py-1.5 rounded-xl bg-[var(--bg-input)] border border-[var(--border-subtle)] text-xs font-mono-num text-[var(--text-main)] focus:outline-none focus:border-accent"
+                      />
+                      {error && (
+                        <p className="text-xs font-medium text-rose-500 bg-rose-500/10 border border-rose-500/35 rounded-xl px-3 py-2">
+                          {error}
+                        </p>
+                      )}
+                      <div className="grid grid-cols-2 gap-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setMfaDisableMode(false);
+                            setMfaDisableCode('');
+                            setError('');
+                          }}
+                          className="py-2 px-3 rounded-xl border border-[var(--border-subtle)] text-xs font-semibold text-[var(--text-secondary)]"
+                        >
+                          Cancel
+                        </button>
+                        <button
+                          type="submit"
+                          disabled={loading}
+                          className="py-2 px-3 rounded-xl bg-rose-500/15 border border-rose-500/45 text-xs font-semibold text-rose-500 disabled:opacity-60"
+                        >
+                          {loading ? 'Disabling...' : 'Confirm Disable'}
+                        </button>
+                      </div>
+                    </form>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setError('');
+                        setMfaDisableMode(true);
+                      }}
+                      className="w-full py-2 px-3 rounded-xl border border-rose-500/35 text-xs font-semibold text-rose-500 hover:bg-rose-500/10 inline-flex items-center justify-center gap-1.5 transition-colors"
+                    >
+                      <ShieldOff className="w-3.5 h-3.5" />
+                      <span>Disable 2FA</span>
+                    </button>
+                  )}
+                </div>
+              ) : (
+                <div className="space-y-2.5">
+                  <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
+                    Add an extra layer of protection with an Authenticator app (Google
+                    Authenticator, Authy, or Microsoft Authenticator).
+                  </p>
+                  <button
+                    type="button"
+                    onClick={startMfaSetup}
+                    className="w-full py-2 px-3 rounded-xl border border-accent/55 bg-accent/10 text-xs font-semibold text-accent dark:text-accent-bright hover:bg-accent/20 inline-flex items-center justify-center gap-1.5 transition-colors"
+                  >
+                    <ShieldCheck className="w-3.5 h-3.5" />
+                    <span>Set Up Two-Factor Authentication</span>
+                  </button>
+                </div>
+              )}
+            </div>
+
             <div className="grid grid-cols-2 gap-2.5">
               <button
                 type="button"
@@ -662,6 +1242,7 @@ export const AuthModal: React.FC = () => {
                 onClick={() => {
                   setMode('login');
                   setError('');
+                  setAccountConflict(null);
                 }}
                 className={`py-2 rounded-lg text-xs font-semibold transition-colors ${
                   mode === 'login'
@@ -676,6 +1257,7 @@ export const AuthModal: React.FC = () => {
                 onClick={() => {
                   setMode('register');
                   setError('');
+                  setAccountConflict(null);
                 }}
                 className={`py-2 rounded-lg text-xs font-semibold transition-colors ${
                   mode === 'register'
@@ -687,50 +1269,398 @@ export const AuthModal: React.FC = () => {
               </button>
             </div>
 
-            <form onSubmit={handleGoogleAuth} className="space-y-4" noValidate>
-              <p className="text-xs sm:text-sm text-[var(--text-secondary)] leading-relaxed">
-                {mode === 'login'
-                  ? 'Sign in with your Google account before placing an order. Only you can view your own orders.'
-                  : 'Create your customer account in one click with Google so your orders stay private and receive sequential serial IDs (#1, #2…).'}
-              </p>
+            {mode === 'login' ? (
+              <div className="space-y-4">
+                <form onSubmit={handleLoginSubmit} className="space-y-3.5" noValidate>
+                  <div>
+                    <label
+                      htmlFor="auth-login-identifier"
+                      className="block text-xs font-medium text-[var(--text-secondary)] mb-1"
+                    >
+                      Email or Username *
+                    </label>
+                    <input
+                      id="auth-login-identifier"
+                      type="text"
+                      autoComplete="username"
+                      required
+                      value={identifier}
+                      onChange={(e) => setIdentifier(e.target.value)}
+                      placeholder="you@example.com or username"
+                      className="w-full min-h-[42px] px-3.5 py-2 rounded-xl bg-[var(--bg-input)] border border-[var(--border-subtle)] text-sm text-[var(--text-main)] focus:outline-none focus:border-accent"
+                    />
+                  </div>
 
-              <div>
-                <label
-                  htmlFor="auth-optional-phone"
-                  className="block text-xs font-medium text-[var(--text-secondary)] mb-1"
+                  <div>
+                    <label
+                      htmlFor="auth-login-password"
+                      className="block text-xs font-medium text-[var(--text-secondary)] mb-1"
+                    >
+                      Password *
+                    </label>
+                    <div className="relative">
+                      <input
+                        id="auth-login-password"
+                        type={showLoginPassword ? 'text' : 'password'}
+                        autoComplete="current-password"
+                        required
+                        value={loginPassword}
+                        onChange={(e) => setLoginPassword(e.target.value)}
+                        placeholder="Enter your password"
+                        className="w-full min-h-[42px] pl-3.5 pr-10 py-2 rounded-xl bg-[var(--bg-input)] border border-[var(--border-subtle)] text-sm text-[var(--text-main)] focus:outline-none focus:border-accent"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowLoginPassword((prev) => !prev)}
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-[var(--text-muted)] hover:text-[var(--text-main)]"
+                        aria-label={showLoginPassword ? 'Hide password' : 'Show password'}
+                      >
+                        {showLoginPassword ? (
+                          <EyeOff className="w-4 h-4" />
+                        ) : (
+                          <Eye className="w-4 h-4" />
+                        )}
+                      </button>
+                    </div>
+                  </div>
+
+                  {error && (
+                    <p className="text-xs font-medium text-rose-500 bg-rose-500/10 border border-rose-500/35 rounded-xl px-3 py-2">
+                      {error}
+                    </p>
+                  )}
+
+                  <button
+                    type="submit"
+                    disabled={loading || googleLoading}
+                    className="w-full min-h-[44px] py-2.5 px-4 rounded-xl text-sm font-semibold text-[var(--accent-cta-text)] cta-glow-red disabled:opacity-60"
+                  >
+                    {loading ? 'Signing In...' : 'Sign In'}
+                  </button>
+                </form>
+
+                <div className="flex items-center gap-3">
+                  <div className="h-px flex-1 bg-[var(--border-subtle)]" />
+                  <span className="text-[11px] uppercase tracking-wider text-[var(--text-muted)] font-semibold">
+                    Or
+                  </span>
+                  <div className="h-px flex-1 bg-[var(--border-subtle)]" />
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => void handleGoogleAuth()}
+                  disabled={loading || googleLoading}
+                  className="w-full min-h-[44px] py-2.5 px-4 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-card)] hover:border-accent text-sm font-semibold text-[var(--text-main)] inline-flex items-center justify-center gap-2.5 transition-colors disabled:opacity-60"
                 >
-                  Mobile Number (Optional — pre-fills Checkout)
-                </label>
-                <input
-                  id="auth-optional-phone"
-                  type="tel"
-                  inputMode="tel"
-                  autoComplete="tel"
-                  value={phone}
-                  onChange={(e) => setPhone(e.target.value)}
-                  placeholder="017XXXXXXXX"
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-[var(--bg-input)] border border-[var(--border-subtle)] text-sm font-mono-num text-[var(--text-main)] focus:outline-none focus:border-accent"
-                />
+                  <GoogleMark />
+                  <span>{googleLoading ? 'Connecting Google...' : 'Sign In with Google'}</span>
+                </button>
               </div>
+            ) : (
+              <div className="space-y-4">
+                <form onSubmit={handleRegisterSubmit} className="space-y-3" noValidate>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label
+                        htmlFor="auth-reg-first-name"
+                        className="block text-xs font-medium text-[var(--text-secondary)] mb-1"
+                      >
+                        First Name *
+                      </label>
+                      <input
+                        id="auth-reg-first-name"
+                        type="text"
+                        autoComplete="given-name"
+                        required
+                        value={firstName}
+                        onChange={(e) => setFirstName(e.target.value)}
+                        placeholder="First name"
+                        className="w-full min-h-[40px] px-3 py-2 rounded-xl bg-[var(--bg-input)] border border-[var(--border-subtle)] text-sm text-[var(--text-main)] focus:outline-none focus:border-accent"
+                      />
+                    </div>
+                    <div>
+                      <label
+                        htmlFor="auth-reg-last-name"
+                        className="block text-xs font-medium text-[var(--text-secondary)] mb-1"
+                      >
+                        Last Name *
+                      </label>
+                      <input
+                        id="auth-reg-last-name"
+                        type="text"
+                        autoComplete="family-name"
+                        required
+                        value={lastName}
+                        onChange={(e) => setLastName(e.target.value)}
+                        placeholder="Last name"
+                        className="w-full min-h-[40px] px-3 py-2 rounded-xl bg-[var(--bg-input)] border border-[var(--border-subtle)] text-sm text-[var(--text-main)] focus:outline-none focus:border-accent"
+                      />
+                    </div>
+                  </div>
 
-              {error && (
-                <p className="text-xs font-medium text-rose-500 bg-rose-500/10 border border-rose-500/35 rounded-xl px-3 py-2">
-                  {error}
-                </p>
-              )}
+                  <div>
+                    <label
+                      htmlFor="auth-reg-username"
+                      className="block text-xs font-medium text-[var(--text-secondary)] mb-1"
+                    >
+                      Username *
+                    </label>
+                    <div className="relative">
+                      <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-xs font-mono-num text-[var(--text-muted)]">
+                        @
+                      </span>
+                      <input
+                        id="auth-reg-username"
+                        type="text"
+                        autoComplete="username"
+                        required
+                        value={username}
+                        onChange={(e) => {
+                          setUsername(e.target.value.replace(/\s+/g, ''));
+                          if (usernameExistsNotice) setUsernameExistsNotice(null);
+                          if (accountConflict === 'username' || accountConflict === 'both') {
+                            setAccountConflict(null);
+                            setError('');
+                          }
+                        }}
+                        onBlur={() => void handleUsernameBlur()}
+                        placeholder="user123"
+                        className="w-full min-h-[40px] pl-8 pr-3 py-2 rounded-xl bg-[var(--bg-input)] border border-[var(--border-subtle)] text-sm font-mono-num text-[var(--text-main)] focus:outline-none focus:border-accent"
+                      />
+                    </div>
+                  </div>
 
-              <button
-                type="submit"
-                disabled={loading}
-                className="w-full py-2.5 px-4 rounded-xl text-sm font-semibold text-[var(--accent-cta-text)] cta-glow-red disabled:opacity-60"
-              >
-                {loading
-                  ? 'Connecting Google Account...'
-                  : mode === 'login'
-                  ? 'Sign In with Google'
-                  : 'Create Account with Google'}
-              </button>
-            </form>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label
+                        htmlFor="auth-reg-email"
+                        className="block text-xs font-medium text-[var(--text-secondary)] mb-1"
+                      >
+                        Email *
+                      </label>
+                      <input
+                        id="auth-reg-email"
+                        type="email"
+                        autoComplete="email"
+                        required
+                        value={email}
+                        onChange={(e) => {
+                          setEmail(e.target.value);
+                          if (accountConflict === 'email' || accountConflict === 'both') {
+                            setAccountConflict(null);
+                            setError('');
+                          }
+                        }}
+                        placeholder="you@example.com"
+                        className="w-full min-h-[40px] px-3 py-2 rounded-xl bg-[var(--bg-input)] border border-[var(--border-subtle)] text-sm text-[var(--text-main)] focus:outline-none focus:border-accent"
+                      />
+                    </div>
+                    <div>
+                      <label
+                        htmlFor="auth-reg-phone"
+                        className="block text-xs font-medium text-[var(--text-secondary)] mb-1"
+                      >
+                        Phone *
+                      </label>
+                      <input
+                        id="auth-reg-phone"
+                        type="tel"
+                        inputMode="tel"
+                        autoComplete="tel"
+                        required
+                        value={phone}
+                        onChange={(e) => setPhone(e.target.value)}
+                        placeholder="017XXXXXXXX"
+                        className="w-full min-h-[40px] px-3 py-2 rounded-xl bg-[var(--bg-input)] border border-[var(--border-subtle)] text-sm font-mono-num text-[var(--text-main)] focus:outline-none focus:border-accent"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <span className="block text-xs font-medium text-[var(--text-secondary)] mb-1.5">
+                      Class *
+                    </span>
+                    <div
+                      className="grid grid-cols-4 gap-2"
+                      role="group"
+                      aria-label="Select your class"
+                    >
+                      {CLASS_OPTIONS.map((cls) => {
+                        const selected = studentClass === cls;
+                        return (
+                          <button
+                            key={cls}
+                            type="button"
+                            onClick={() => setStudentClass(cls)}
+                            aria-pressed={selected}
+                            className={`min-h-[40px] py-2 px-2 rounded-xl border text-xs font-semibold transition-all ${
+                              selected
+                                ? 'border-accent bg-accent/15 text-accent dark:text-accent-bright shadow-[0_0_12px_rgba(var(--accent-rgb),0.22)]'
+                                : 'border-[var(--border-subtle)] bg-[var(--bg-card)] text-[var(--text-secondary)] hover:border-accent/50 hover:text-[var(--text-main)]'
+                            }`}
+                          >
+                            Class {cls}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label
+                        htmlFor="auth-reg-password"
+                        className="block text-xs font-medium text-[var(--text-secondary)] mb-1"
+                      >
+                        Password * (min 6 chars)
+                      </label>
+                      <div className="relative">
+                        <input
+                          id="auth-reg-password"
+                          type={showRegisterPassword ? 'text' : 'password'}
+                          autoComplete="new-password"
+                          required
+                          minLength={6}
+                          value={registerPassword}
+                          onChange={(e) => setRegisterPassword(e.target.value)}
+                          placeholder="Create password"
+                          className="w-full min-h-[40px] pl-3.5 pr-10 py-2 rounded-xl bg-[var(--bg-input)] border border-[var(--border-subtle)] text-sm text-[var(--text-main)] focus:outline-none focus:border-accent"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowRegisterPassword((prev) => !prev)}
+                          className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-[var(--text-muted)] hover:text-[var(--text-main)]"
+                          aria-label={showRegisterPassword ? 'Hide password' : 'Show password'}
+                        >
+                          {showRegisterPassword ? (
+                            <EyeOff className="w-4 h-4" />
+                          ) : (
+                            <Eye className="w-4 h-4" />
+                          )}
+                        </button>
+                      </div>
+                    </div>
+
+                    <div>
+                      <label
+                        htmlFor="auth-reg-confirm-password"
+                        className="block text-xs font-medium text-[var(--text-secondary)] mb-1"
+                      >
+                        Re-enter Password *
+                      </label>
+                      <div className="relative">
+                        <input
+                          id="auth-reg-confirm-password"
+                          type={showConfirmPassword ? 'text' : 'password'}
+                          autoComplete="new-password"
+                          required
+                          minLength={6}
+                          value={confirmPassword}
+                          onChange={(e) => setConfirmPassword(e.target.value)}
+                          placeholder="Re-enter password"
+                          className={`w-full min-h-[40px] pl-3.5 pr-10 py-2 rounded-xl bg-[var(--bg-input)] border text-sm text-[var(--text-main)] focus:outline-none ${
+                            confirmPassword.length > 0 && confirmPassword !== registerPassword
+                              ? 'border-rose-500 focus:border-rose-500'
+                              : 'border-[var(--border-subtle)] focus:border-accent'
+                          }`}
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowConfirmPassword((prev) => !prev)}
+                          className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-[var(--text-muted)] hover:text-[var(--text-main)]"
+                          aria-label={showConfirmPassword ? 'Hide password' : 'Show password'}
+                        >
+                          {showConfirmPassword ? (
+                            <EyeOff className="w-4 h-4" />
+                          ) : (
+                            <Eye className="w-4 h-4" />
+                          )}
+                        </button>
+                      </div>
+                      {confirmPassword.length > 0 && confirmPassword !== registerPassword && (
+                        <p className="text-[11px] font-medium text-rose-500 mt-1">
+                          Passwords do not match
+                        </p>
+                      )}
+                    </div>
+                  </div>
+
+                  <label className="flex items-start gap-2.5 p-2.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-card)] cursor-pointer hover:border-accent/50 transition-colors">
+                    <input
+                      type="checkbox"
+                      checked={setup2faAfterRegister}
+                      onChange={(e) => setSetup2faAfterRegister(e.target.checked)}
+                      className="mt-0.5 w-4 h-4 accent-[var(--accent)] rounded"
+                    />
+                    <span className="text-xs text-[var(--text-secondary)] leading-snug">
+                      <span className="font-semibold text-[var(--text-main)] block">
+                        Enable Two-Factor Authentication (2FA)
+                      </span>
+                      Set up an Authenticator app QR code immediately after creating your account.
+                    </span>
+                  </label>
+
+                  {activeConflictBanner ? (
+                    <div
+                      role="alert"
+                      className="rounded-xl border border-amber-500/55 bg-amber-500/10 px-3.5 py-2.5 space-y-2"
+                    >
+                      <div className="flex items-start gap-2">
+                        <AlertTriangle className="w-4 h-4 text-amber-500 shrink-0 mt-0.5" />
+                        <div className="space-y-0.5">
+                          <p className="text-xs font-bold text-amber-500">
+                            Account Already Exists
+                          </p>
+                          <p className="text-xs text-[var(--text-main)] leading-relaxed">
+                            {activeConflictBanner}
+                          </p>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={switchToLoginWithHint}
+                        className="text-xs font-semibold text-accent dark:text-accent-bright hover:underline"
+                      >
+                        Switch to Sign In →
+                      </button>
+                    </div>
+                  ) : (
+                    error && (
+                      <p className="text-xs font-medium text-rose-500 bg-rose-500/10 border border-rose-500/35 rounded-xl px-3 py-2">
+                        {error}
+                      </p>
+                    )
+                  )}
+
+                  <button
+                    type="submit"
+                    disabled={loading || googleLoading}
+                    className="w-full min-h-[44px] py-2.5 px-4 rounded-xl text-sm font-semibold text-[var(--accent-cta-text)] cta-glow-red disabled:opacity-60"
+                  >
+                    {loading ? 'Creating Account...' : 'Create Account'}
+                  </button>
+                </form>
+
+                <div className="flex items-center gap-3">
+                  <div className="h-px flex-1 bg-[var(--border-subtle)]" />
+                  <span className="text-[11px] uppercase tracking-wider text-[var(--text-muted)] font-semibold">
+                    Or
+                  </span>
+                  <div className="h-px flex-1 bg-[var(--border-subtle)]" />
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => void handleGoogleAuth()}
+                  disabled={loading || googleLoading}
+                  className="w-full min-h-[44px] py-2.5 px-4 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-card)] hover:border-accent text-sm font-semibold text-[var(--text-main)] inline-flex items-center justify-center gap-2.5 transition-colors disabled:opacity-60"
+                >
+                  <GoogleMark />
+                  <span>{googleLoading ? 'Connecting Google...' : 'Sign Up with Google'}</span>
+                </button>
+              </div>
+            )}
           </>
         )}
       </div>

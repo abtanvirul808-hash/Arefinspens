@@ -23,6 +23,10 @@ import { PRODUCT_IMAGES } from '../data/productImages';
 import { SAMPLE_TESTIMONIALS } from '../data/storeConfig';
 import { CategoryId } from '../types';
 import { CategoryVectorIcon, SparkleAccentIcon } from '../components/BrandIcons';
+import {
+  ExploreCategoriesPopup,
+  ShopAllPensPopup,
+} from '../components/HomeActionPopups';
 import { ProductCard } from '../components/ProductCard';
 import { SafeImage } from '../components/SafeImage';
 import { FadeUp } from '../components/FadeUp';
@@ -33,6 +37,8 @@ export const HomePage: React.FC = () => {
   const { navigate, products, isCatalogLoading } = useStore();
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [showcaseTab, setShowcaseTab] = useState<HomeShowcaseTab>('top');
+  const [activePopup, setActivePopup] = useState<'shop-pens' | 'categories' | null>(null);
+  const [poppingBtn, setPoppingBtn] = useState<'shop-pens' | 'categories' | null>(null);
 
   const hasTimedFeatured = products.some(
     (p) =>
@@ -103,6 +109,12 @@ export const HomePage: React.FC = () => {
     if (el) el.scrollIntoView({ behavior: 'smooth' });
   };
 
+  const openHeroPopup = (target: 'shop-pens' | 'categories') => {
+    setPoppingBtn(target);
+    window.setTimeout(() => setPoppingBtn(null), 320);
+    setActivePopup(target);
+  };
+
   return (
     <div className="relative z-10">
       {/* 1. HERO SECTION */}
@@ -160,8 +172,12 @@ export const HomePage: React.FC = () => {
           >
             <button
               type="button"
-              onClick={() => navigate('shop', { category: 'all-pens' })}
-              className="group w-full sm:w-auto px-9 py-4 rounded-full text-base font-semibold cta-glow-red inline-flex items-center justify-center gap-2.5 hover:-translate-y-0.5"
+              onClick={() => openHeroPopup('shop-pens')}
+              aria-haspopup="dialog"
+              aria-expanded={activePopup === 'shop-pens'}
+              className={`group w-full sm:w-auto px-9 py-4 rounded-full text-base font-semibold cta-glow-red inline-flex items-center justify-center gap-2.5 hover:-translate-y-0.5 ${
+                poppingBtn === 'shop-pens' ? 'animate-cta-pop' : ''
+              }`}
             >
               <span>Shop All Pens</span>
               <ArrowRight className="w-4 h-4 transition-transform duration-200 group-hover:translate-x-1" />
@@ -169,8 +185,12 @@ export const HomePage: React.FC = () => {
 
             <button
               type="button"
-              onClick={scrollToCategories}
-              className="w-full sm:w-auto px-9 py-4 rounded-full text-base font-semibold border border-accent/65 text-[var(--text-main)] hover:bg-accent/10 hover:border-accent-bright inline-flex items-center justify-center gap-2.5 transition-all duration-200 hover:-translate-y-0.5 active:scale-[0.98]"
+              onClick={() => openHeroPopup('categories')}
+              aria-haspopup="dialog"
+              aria-expanded={activePopup === 'categories'}
+              className={`w-full sm:w-auto px-9 py-4 rounded-full text-base font-semibold border border-accent/65 text-[var(--text-main)] hover:bg-accent/10 hover:border-accent-bright inline-flex items-center justify-center gap-2.5 transition-all duration-200 hover:-translate-y-0.5 active:scale-[0.98] ${
+                poppingBtn === 'categories' ? 'animate-cta-pop' : ''
+              }`}
             >
               <span>Explore Categories</span>
             </button>
@@ -603,6 +623,15 @@ export const HomePage: React.FC = () => {
           </button>
         </FadeUp>
       </section>
+      <ShopAllPensPopup
+        isOpen={activePopup === 'shop-pens'}
+        onClose={() => setActivePopup(null)}
+      />
+      <ExploreCategoriesPopup
+        isOpen={activePopup === 'categories'}
+        onClose={() => setActivePopup(null)}
+        onScrollToSection={scrollToCategories}
+      />
     </div>
   );
 };

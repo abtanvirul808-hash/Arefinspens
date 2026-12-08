@@ -1114,6 +1114,60 @@ html[data-accent="monochrome"] .mart-logo-tint {
   animation: badgeBump 280ms cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
+@keyframes modalSpringPop {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 26px, 0) scale(0.86);
+  }
+  64% {
+    opacity: 1;
+    transform: translate3d(0, -4px, 0) scale(1.022);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+.animate-modal-pop {
+  animation: modalSpringPop 380ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@keyframes cardPopUp {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 20px, 0) scale(0.91);
+  }
+  68% {
+    opacity: 1;
+    transform: translate3d(0, -2px, 0) scale(1.018);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+.animate-card-pop {
+  animation: cardPopUp 360ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@keyframes ctaPopPulse {
+  0% {
+    transform: scale(0.94);
+  }
+  55% {
+    transform: scale(1.06);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+.animate-cta-pop {
+  animation: ctaPopPulse 320ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .chat-expand-item,
   .animate-page-enter,
@@ -1127,7 +1181,10 @@ html[data-accent="monochrome"] .mart-logo-tint {
   .animate-dropdown-in,
   .animate-menu-drop-in,
   .animate-toast-in,
-  .animate-badge-bump {
+  .animate-badge-bump,
+  .animate-modal-pop,
+  .animate-card-pop,
+  .animate-cta-pop {
     animation: none !important;
   }
 }
@@ -1144,6 +1201,9 @@ html[data-reduced-motion="true"] .animate-drawer-left-in,
 html[data-reduced-motion="true"] .animate-dropdown-in,
 html[data-reduced-motion="true"] .animate-menu-drop-in,
 html[data-reduced-motion="true"] .animate-toast-in,
-html[data-reduced-motion="true"] .animate-badge-bump {
+html[data-reduced-motion="true"] .animate-badge-bump,
+html[data-reduced-motion="true"] .animate-modal-pop,
+html[data-reduced-motion="true"] .animate-card-pop,
+html[data-reduced-motion="true"] .animate-cta-pop {
   animation: none !important;
 }

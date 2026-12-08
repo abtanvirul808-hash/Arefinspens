@@ -81,11 +81,33 @@ export function formatLiveSyncError(
   }
 
   const lower = trimmed.toLowerCase();
+  if (lower.includes('email-already-in-use')) {
+    return 'An account with this email address already exists. Please sign in instead.';
+  }
+  if (
+    lower.includes('invalid-credential') ||
+    lower.includes('wrong-password') ||
+    lower.includes('user-not-found')
+  ) {
+    return 'Invalid email/username or password. Please check your details and try again.';
+  }
+  if (lower.includes('weak-password')) {
+    return 'Password must be at least 6 characters long.';
+  }
+  if (lower.includes('invalid-email')) {
+    return 'Please enter a valid email address.';
+  }
+  if (lower.includes('too-many-requests')) {
+    return 'Too many login attempts. Please wait a moment and try again.';
+  }
+  if (lower.includes('operation-not-allowed')) {
+    return 'Email/Password sign-in needs to be enabled in Firebase Console (Authentication → Sign-in method → Email/Password). You can also use Google Sign-In.';
+  }
   if (lower.includes('permission') || lower.includes('insufficient')) {
     if (auth.currentUser?.emailVerified && isAuthorizedAdminEmail(auth.currentUser.email)) {
       return 'Firestore denied write access for your admin account. Please verify your Firestore security rules are deployed to this database.';
     }
-    return 'Live sync permission denied. Please connect an authorized admin Google account.';
+    return 'Live sync permission denied. Please connect an authorized account.';
   }
   if (lower.includes('offline') || lower.includes('network')) {
     return 'Unable to reach live cloud database. Please check your internet connection.';

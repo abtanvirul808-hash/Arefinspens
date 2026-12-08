@@ -1,5 +1,14 @@
 import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { onAuthStateChanged, signInWithPopup, signOut, User } from 'firebase/auth';
+import {
+  createUserWithEmailAndPassword,
+  onAuthStateChanged,
+  sendEmailVerification,
+  signInWithEmailAndPassword,
+  signInWithPopup,
+  signOut,
+  updateProfile,
+  User,
+} from 'firebase/auth';
 import {
   collection,
   deleteDoc,
@@ -26,7 +35,9 @@ import {
   PageRoute,
   Product,
   ProductRating,
+  RegisterCustomerInput,
   StorePreferences,
+  StudentClassLevel,
   TrackedOrder,
 } from '../types';
 import {
@@ -52,6 +63,13 @@ import {
   sanitizeChatWidgetConfig,
 } from '../utils/chatWidget';
 import { applyDynamicFavicon } from '../utils/themeFavicon';
+import {
+  buildOtpAuthUri,
+  generateBackupCodes,
+  generateBase32Secret,
+  hashBackupCode,
+  verifyTotpCode,
+} from '../utils/totp';
 
 interface ToastState {
   id: number;
@@ -90,6 +108,26 @@ export interface NewProductInput {
   featuredOrder?: number;
   images: string[];
   colors: NewProductColorInput[];
+}
+
+export interface AuthActionResult {
+  ok: boolean;
+  error?: string;
+  conflictType?: 'username' | 'email' | 'both' | 'operation-not-allowed';
+  requires2fa?: boolean;
+}
+
+export interface PendingMfaChallenge {
+  uid: string;
+  email: string;
+  totpSecret: string;
+  backupCodeHashes: string[];
+}
+
+export interface MfaEnrollmentDraft {
+  secret: string;
+  otpAuthUri: string;
+  backupCodes: string[];
 }
 
 interface StoreContextValue {
@@ -183,9 +221,32 @@ interface StoreContextValue {
     name: string,
     email: string,
     phone: string
-  ) => Promise<{ ok: boolean; error?: string }>;
-  loginCustomerWithGoogle: (phone?: string) => Promise<{ ok: boolean; error?: string }>;
+  ) => Promise<AuthActionResult>;
+  registerCustomerWithEmail: (
+    input: RegisterCustomerInput,
+    options?: { keepModalOpenFor2fa?: boolean }
+  ) => Promise<AuthActionResult>;
+  loginCustomerWithCredentials: (
+    identifier: string,
+    password: string
+  ) => Promise<AuthActionResult>;
+  checkUsernameAvailability: (
+    username: string
+  ) => Promise<{ available: boolean; normalized: string }>;
+  loginCustomerWithGoogle: (phone?: string) => Promise<AuthActionResult>;
   logoutDemoUser: () => Promise<void>;
+  is2faEnabled: boolean;
+  mfaBackupCodesRemaining: number;
+  pendingMfaChallenge: PendingMfaChallenge | null;
+  prepare2faSetup: () => MfaEnrollmentDraft | null;
+  enable2fa: (
+    secret: string,
+    code: string,
+    backupCodes: string[]
+  ) => Promise<AuthActionResult>;
+  disable2fa: (code: string) => Promise<AuthActionResult>;
+  verify2faChallenge: (code: string) => Promise<AuthActionResult>;
+  cancel2faChallenge: () => Promise<void>;
 
   isAdmin: boolean;
   isFirebaseAdmin: boolean;
@@ -566,6 +627,44 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
   const [authLoading, setAuthLoading] = useState<boolean>(true);
   const [cloudAdminAllowed, setCloudAdminAllowed] = useState<boolean>(false);
+  const [cloudUserProfile, setCloudUserProfile] = useState<{
+    uid: string;
+    firstName: string;
+    lastName: string;
+    fullName: string;
+    username?: string;
+    email: string;
+    phone?: string;
+    studentClass?: StudentClassLevel;
+    authProvider: 'password' | 'google';
+  } | null>(null);
+  const [cloudMfaConfig, setCloudMfaConfig] = useState<{
+    uid: string;
+    enabled: boolean;
+    totpSecret: string;
+    backupCodeHashes: string[];
+  } | null>(null);
+  const [mfaVerifiedUid, setMfaVerifiedUid] = useState<string | null>(() => {
+    try {
+      return window.sessionStorage.getItem('arefin_pen_mfa_verified_uid_v1');
+    } catch {
+      return null;
+    }
+  });
+  const [pendingMfaChallenge, setPendingMfaChallenge] = useState<PendingMfaChallenge | null>(null);
+
+  const persistMfaVerifiedUid = (uid: string | null) => {
+    setMfaVerifiedUid(uid);
+    try {
+      if (uid) {
+        window.sessionStorage.setItem('arefin_pen_mfa_verified_uid_v1', uid);
+      } else {
+        window.sessionStorage.removeItem('arefin_pen_mfa_verified_uid_v1');
+      }
+    } catch {
+      // Ignore sessionStorage unavailable
+    }
+  };
 
   const [cachedCloudProducts, setCachedCloudProducts] = useState<Product[] | null>(() =>
     readCachedCloudProducts()
@@ -599,20 +698,44 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const isFirebaseAdmin = Boolean(
     firebaseUser &&
       firebaseUser.emailVerified &&
+      !pendingMfaChallenge &&
       (isAuthorizedAdminEmail(firebaseUser.email) || cloudAdminAllowed)
   );
   const isAdmin = isLocalAdmin || isFirebaseAdmin;
-  const isCustomerSignedIn = Boolean(firebaseUser && firebaseUser.emailVerified);
+  const isCustomerSignedIn = Boolean(
+    firebaseUser && !firebaseUser.isAnonymous && firebaseUser.email && !pendingMfaChallenge
+  );
+  const is2faEnabled = Boolean(
+    cloudMfaConfig &&
+      firebaseUser &&
+      cloudMfaConfig.uid === firebaseUser.uid &&
+      cloudMfaConfig.enabled
+  );
+  const mfaBackupCodesRemaining =
+    cloudMfaConfig && firebaseUser && cloudMfaConfig.uid === firebaseUser.uid
+      ? cloudMfaConfig.backupCodeHashes.length
+      : 0;
 
   const demoUser: DemoUser | null = useMemo(() => {
     if (!isCustomerSignedIn || !firebaseUser) return null;
+    const profile =
+      cloudUserProfile && cloudUserProfile.uid === firebaseUser.uid ? cloudUserProfile : null;
     return {
       uid: firebaseUser.uid,
-      name: firebaseUser.displayName || firebaseUser.email?.split('@')[0] || 'Customer',
+      name:
+        profile?.fullName ||
+        firebaseUser.displayName ||
+        firebaseUser.email?.split('@')[0] ||
+        'Customer',
+      firstName: profile?.firstName,
+      lastName: profile?.lastName,
+      username: profile?.username,
       email: firebaseUser.email || '',
-      phone: savedPhonesByUid[firebaseUser.uid] || '',
+      phone: profile?.phone || savedPhonesByUid[firebaseUser.uid] || '',
+      studentClass: profile?.studentClass,
+      authProvider: profile?.authProvider,
     };
-  }, [isCustomerSignedIn, firebaseUser, savedPhonesByUid]);
+  }, [isCustomerSignedIn, firebaseUser, cloudUserProfile, savedPhonesByUid]);
 
   const [isCartDrawerOpen, setIsCartDrawerOpen] = useState(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
@@ -621,10 +744,83 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const [isSearchOpen, setIsSearchOpen] = useState(false);
   const [toast, setToast] = useState<ToastState | null>(null);
 
-  // Firebase Auth listener + /admins/{uid} role verification
+  // Firebase Auth listener + /admins/{uid} role verification + /users/{uid} & /userMfa/{uid} sync
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, async (user) => {
       setFirebaseUser(user);
+      if (user && !user.isAnonymous && user.email) {
+        try {
+          const [profileSnap, mfaSnap] = await Promise.all([
+            getDoc(doc(db, 'users', user.uid)),
+            getDoc(doc(db, 'userMfa', user.uid)),
+          ]);
+          if (profileSnap.exists()) {
+            const pdata = profileSnap.data() as Record<string, unknown>;
+            const sClass = String(pdata.studentClass || '');
+            setCloudUserProfile({
+              uid: user.uid,
+              firstName: String(pdata.firstName || ''),
+              lastName: String(pdata.lastName || ''),
+              fullName: String(pdata.fullName || user.displayName || ''),
+              username: typeof pdata.username === 'string' ? pdata.username : undefined,
+              email: String(pdata.email || user.email || ''),
+              phone: typeof pdata.phone === 'string' ? pdata.phone : undefined,
+              studentClass:
+                sClass === '5' || sClass === '6' || sClass === '7' || sClass === '8'
+                  ? (sClass as StudentClassLevel)
+                  : undefined,
+              authProvider: pdata.authProvider === 'google' ? 'google' : 'password',
+            });
+          } else {
+            setCloudUserProfile(null);
+          }
+
+          if (mfaSnap.exists() && mfaSnap.data()?.enabled === true) {
+            const mdata = mfaSnap.data() as Record<string, unknown>;
+            const totpSecret = String(mdata.totpSecret || '');
+            const backupCodeHashes = Array.isArray(mdata.backupCodeHashes)
+              ? mdata.backupCodeHashes.map((h) => String(h))
+              : [];
+            setCloudMfaConfig({
+              uid: user.uid,
+              enabled: true,
+              totpSecret,
+              backupCodeHashes,
+            });
+            let sessionVerified: string | null = null;
+            try {
+              sessionVerified = window.sessionStorage.getItem('arefin_pen_mfa_verified_uid_v1');
+            } catch {
+              sessionVerified = null;
+            }
+            if (sessionVerified === user.uid) {
+              setMfaVerifiedUid(user.uid);
+              setPendingMfaChallenge(null);
+            } else {
+              setPendingMfaChallenge({
+                uid: user.uid,
+                email: user.email,
+                totpSecret,
+                backupCodeHashes,
+              });
+              setIsAuthModalOpen(true);
+            }
+          } else {
+            setCloudMfaConfig(null);
+            setPendingMfaChallenge(null);
+          }
+        } catch {
+          setCloudUserProfile(null);
+          setCloudMfaConfig(null);
+          setPendingMfaChallenge(null);
+        }
+      } else {
+        setCloudUserProfile(null);
+        setCloudMfaConfig(null);
+        setPendingMfaChallenge(null);
+        persistMfaVerifiedUid(null);
+      }
+
       if (user && user.emailVerified) {
         if (isAuthorizedAdminEmail(user.email)) {
           setCloudAdminAllowed(true);
@@ -784,9 +980,9 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     };
   }, [isAdmin, isFirebaseAdmin, route]);
 
-  // Subscribe to signed-in customer's own private orders (by uid and email)
+  // Subscribe to signed-in customer's own private orders (by uid and verified email)
   useEffect(() => {
-    if (!firebaseUser || !firebaseUser.emailVerified) {
+    if (!firebaseUser || firebaseUser.isAnonymous || !firebaseUser.email || pendingMfaChallenge) {
       setCloudOrders([]);
       return;
     }
@@ -830,7 +1026,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     );
 
     let unsubByEmail: (() => void) | undefined;
-    if (firebaseUser.email) {
+    if (firebaseUser.email && firebaseUser.emailVerified) {
       unsubByEmail = onSnapshot(
         query(collection(db, 'orders'), where('userEmail', '==', firebaseUser.email)),
         (snap) => {
@@ -854,7 +1050,13 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       unsubByUid();
       if (unsubByEmail) unsubByEmail();
     };
-  }, [firebaseUser?.uid, firebaseUser?.email, firebaseUser?.emailVerified]);
+  }, [
+    firebaseUser?.uid,
+    firebaseUser?.email,
+    firebaseUser?.emailVerified,
+    firebaseUser?.isAnonymous,
+    pendingMfaChallenge,
+  ]);
 
   // Subscribe to all orders when signed in as verified Firebase Admin
   useEffect(() => {
@@ -1652,8 +1854,8 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   };
 
   const createOrder = async (order: TrackedOrder): Promise<TrackedOrder> => {
-    if (!firebaseUser || !firebaseUser.emailVerified || !firebaseUser.email) {
-      throw new Error('Please sign in with a verified Google account to place your order.');
+    if (!firebaseUser || firebaseUser.isAnonymous || !firebaseUser.email || pendingMfaChallenge) {
+      throw new Error('Please complete sign-in and 2FA verification before placing your order.');
     }
 
     const cleanPhone = order.phone.trim();
@@ -2642,8 +2844,8 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     rating: number,
     comment?: string
   ): Promise<{ ok: boolean; error?: string }> => {
-    if (!firebaseUser || !firebaseUser.emailVerified) {
-      return { ok: false, error: 'Please sign in with Google to rate this product.' };
+    if (!firebaseUser || firebaseUser.isAnonymous || !firebaseUser.email || pendingMfaChallenge) {
+      return { ok: false, error: 'Please complete sign-in and 2FA verification to rate this product.' };
     }
     const cleanRating = Math.min(5, Math.max(1, Math.round(Number(rating) || 0)));
     if (!Number.isFinite(cleanRating) || cleanRating < 1 || cleanRating > 5) {
@@ -2655,9 +2857,10 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }
 
     const cleanName = (
+      cloudUserProfile?.fullName ||
       firebaseUser.displayName ||
       firebaseUser.email?.split('@')[0] ||
-      'Verified Customer'
+      'Customer'
     )
       .trim()
       .slice(0, 80);
@@ -2700,8 +2903,8 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   };
 
   const deleteProductRating = async (ratingId: string): Promise<{ ok: boolean; error?: string }> => {
-    if (!firebaseUser || !firebaseUser.emailVerified) {
-      return { ok: false, error: 'Please sign in with Google first.' };
+    if (!firebaseUser || firebaseUser.isAnonymous || !firebaseUser.email || pendingMfaChallenge) {
+      return { ok: false, error: 'Please complete sign-in first.' };
     }
     const target = cloudRatings.find((r) => r.id === ratingId);
     if (target && target.userId !== firebaseUser.uid && !isFirebaseAdmin) {
@@ -2771,22 +2974,566 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     return { ok: true };
   };
 
-  const loginCustomerWithGoogle = async (phone?: string) => {
+  const checkUsernameAvailability = async (
+    rawUsername: string
+  ): Promise<{ available: boolean; normalized: string }> => {
+    const normalized = rawUsername.trim().replace(/^@+/, '').toLowerCase();
+    if (!/^[a-z0-9_]{3,24}$/.test(normalized)) {
+      return { available: false, normalized };
+    }
     try {
-      const cred = await signInWithPopup(auth, googleProvider);
-      if (cred.user && phone && phone.trim().length >= 8) {
-        const cleanPhone = phone.trim();
-        setSavedPhonesByUid((prev) => ({
-          ...prev,
-          [cred.user.uid]: cleanPhone,
-        }));
+      const snap = await getDoc(doc(db, 'usernames', normalized));
+      return { available: !snap.exists(), normalized };
+    } catch {
+      return { available: true, normalized };
+    }
+  };
+
+  const checkAndQueueMfaForUser = async (user: User): Promise<boolean> => {
+    if (!user.email) return false;
+    try {
+      const mfaSnap = await getDoc(doc(db, 'userMfa', user.uid));
+      if (!mfaSnap.exists() || mfaSnap.data()?.enabled !== true) {
+        setCloudMfaConfig(null);
+        setPendingMfaChallenge(null);
+        return false;
       }
+      const mdata = mfaSnap.data() as Record<string, unknown>;
+      const totpSecret = String(mdata.totpSecret || '');
+      const backupCodeHashes = Array.isArray(mdata.backupCodeHashes)
+        ? mdata.backupCodeHashes.map((h) => String(h))
+        : [];
+      setCloudMfaConfig({
+        uid: user.uid,
+        enabled: true,
+        totpSecret,
+        backupCodeHashes,
+      });
+
+      let sessionVerified: string | null = null;
+      try {
+        sessionVerified = window.sessionStorage.getItem('arefin_pen_mfa_verified_uid_v1');
+      } catch {
+        sessionVerified = null;
+      }
+      if (sessionVerified === user.uid || mfaVerifiedUid === user.uid) {
+        persistMfaVerifiedUid(user.uid);
+        setPendingMfaChallenge(null);
+        return false;
+      }
+
+      setPendingMfaChallenge({
+        uid: user.uid,
+        email: user.email,
+        totpSecret,
+        backupCodeHashes,
+      });
+      setIsAuthModalOpen(true);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  const registerCustomerWithEmail = async (
+    input: RegisterCustomerInput,
+    options?: { keepModalOpenFor2fa?: boolean }
+  ): Promise<AuthActionResult> => {
+    const firstName = input.firstName.trim().slice(0, 60);
+    const lastName = input.lastName.trim().slice(0, 60);
+    const rawUsername = input.username.trim().replace(/^@+/, '');
+    const usernameLower = rawUsername.toLowerCase();
+    const email = input.email.trim().toLowerCase();
+    const phoneDigits = input.phone.replace(/\D/g, '');
+    const cleanPhone =
+      phoneDigits.startsWith('880') && phoneDigits.length === 13
+        ? `0${phoneDigits.slice(3)}`
+        : input.phone.replace(/[\s-]/g, '').trim();
+    const studentClass = input.studentClass;
+    const password = input.password;
+
+    if (firstName.length < 1) {
+      return { ok: false, error: 'Please enter your first name.' };
+    }
+    if (lastName.length < 1) {
+      return { ok: false, error: 'Please enter your last name.' };
+    }
+    if (!/^[a-z0-9_]{3,24}$/.test(usernameLower)) {
+      return {
+        ok: false,
+        error: 'Username must be 3–24 characters using only letters, numbers, or underscores (_).',
+      };
+    }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      return { ok: false, error: 'Please enter a valid email address.' };
+    }
+    if (phoneDigits.length < 8 || phoneDigits.length > 15) {
+      return { ok: false, error: 'Please enter a valid phone number (8–15 digits).' };
+    }
+    if (!['5', '6', '7', '8'].includes(studentClass)) {
+      return { ok: false, error: 'Please select your Class (5, 6, 7, or 8).' };
+    }
+    if (password.length < 6) {
+      return { ok: false, error: 'Password must be at least 6 characters long.' };
+    }
+
+    // 1. Check whether username already exists BEFORE creating Auth account
+    try {
+      const existingUsernameSnap = await getDoc(doc(db, 'usernames', usernameLower));
+      if (existingUsernameSnap.exists()) {
+        const existingEmail = String(existingUsernameSnap.data()?.email || '')
+          .trim()
+          .toLowerCase();
+        if (existingEmail && existingEmail === email) {
+          return {
+            ok: false,
+            conflictType: 'both',
+            error: `Account already exists: both username "@${usernameLower}" and email "${email}" are already registered. Please sign in instead.`,
+          };
+        }
+        return {
+          ok: false,
+          conflictType: 'username',
+          error: `Account already exists: username "@${usernameLower}" is already taken. Please sign in or pick a different username.`,
+        };
+      }
+    } catch {
+      // Proceed to Firebase Auth & batch check if offline cache read fails
+    }
+
+    let createdUser: User | null = null;
+    try {
+      const cred = await createUserWithEmailAndPassword(auth, email, password);
+      createdUser = cred.user;
+      const fullName = `${firstName} ${lastName}`.trim().slice(0, 120);
+      await updateProfile(cred.user, { displayName: fullName });
+
+      const batch = writeBatch(db);
+      batch.set(doc(db, 'users', cred.user.uid), {
+        uid: cred.user.uid,
+        firstName,
+        lastName,
+        fullName,
+        username: usernameLower,
+        email,
+        phone: cleanPhone,
+        studentClass,
+        authProvider: 'password',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      batch.set(doc(db, 'usernames', usernameLower), {
+        username: usernameLower,
+        email,
+        uid: cred.user.uid,
+        createdAt: serverTimestamp(),
+      });
+      await batch.commit();
+
+      setCloudUserProfile({
+        uid: cred.user.uid,
+        firstName,
+        lastName,
+        fullName,
+        username: usernameLower,
+        email,
+        phone: cleanPhone,
+        studentClass,
+        authProvider: 'password',
+      });
+      setSavedPhonesByUid((prev) => ({
+        ...prev,
+        [cred.user.uid]: cleanPhone,
+      }));
+      setCloudMfaConfig(null);
+      setPendingMfaChallenge(null);
+
+      void sendEmailVerification(cred.user).catch(() => {});
+      if (!options?.keepModalOpenFor2fa) {
+        setIsAuthModalOpen(false);
+        showToast(`Account created! Welcome, ${fullName}`);
+      } else {
+        showToast(`Account created! Finish setting up 2FA below.`);
+      }
+      return { ok: true };
+    } catch (err) {
+      const rawMsg = err instanceof Error ? err.message : String(err || '');
+      const lower = rawMsg.toLowerCase();
+
+      if (lower.includes('email-already-in-use')) {
+        return {
+          ok: false,
+          conflictType: 'email',
+          error: `Account already exists: "${email}" is already registered. Please sign in instead or continue with Google.`,
+        };
+      }
+
+      if (createdUser) {
+        await createdUser.delete().catch(() => {});
+      }
+
+      if (lower.includes('operation-not-allowed')) {
+        return {
+          ok: false,
+          conflictType: 'operation-not-allowed',
+          error: formatLiveSyncError(err),
+        };
+      }
+
+      if (lower.includes('already-exists') || lower.includes('permission')) {
+        return {
+          ok: false,
+          conflictType: 'username',
+          error: `Account already exists with username "@${usernameLower}" or this email. Please sign in instead.`,
+        };
+      }
+
+      return {
+        ok: false,
+        error: formatLiveSyncError(err, 'Could not create your account right now.'),
+      };
+    }
+  };
+
+  const loginCustomerWithCredentials = async (
+    identifier: string,
+    password: string
+  ): Promise<AuthActionResult> => {
+    const cleanId = identifier.trim();
+    if (!cleanId) {
+      return { ok: false, error: 'Please enter your email or username.' };
+    }
+    if (!password) {
+      return { ok: false, error: 'Please enter your password.' };
+    }
+
+    let resolvedEmail = '';
+    if (cleanId.includes('@')) {
+      resolvedEmail = cleanId.toLowerCase();
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(resolvedEmail)) {
+        return { ok: false, error: 'Please enter a valid email address.' };
+      }
+    } else {
+      const usernameLower = cleanId.replace(/^@+/, '').toLowerCase();
+      if (!/^[a-z0-9_]{3,24}$/.test(usernameLower)) {
+        return {
+          ok: false,
+          error: 'Please enter a valid email address or username (3–24 letters, numbers, or _).',
+        };
+      }
+      try {
+        const unameSnap = await getDoc(doc(db, 'usernames', usernameLower));
+        if (!unameSnap.exists()) {
+          return {
+            ok: false,
+            error: `No account found for username "@${usernameLower}". Please double-check or create an account.`,
+          };
+        }
+        resolvedEmail = String(unameSnap.data()?.email || '')
+          .trim()
+          .toLowerCase();
+        if (!resolvedEmail) {
+          return { ok: false, error: 'Could not find the email linked to that username.' };
+        }
+      } catch (err) {
+        return {
+          ok: false,
+          error: formatLiveSyncError(err, 'Unable to look up username right now.'),
+        };
+      }
+    }
+
+    try {
+      const cred = await signInWithEmailAndPassword(auth, resolvedEmail, password);
+      try {
+        const profileSnap = await getDoc(doc(db, 'users', cred.user.uid));
+        if (profileSnap.exists()) {
+          const pdata = profileSnap.data() as Record<string, unknown>;
+          const sClass = String(pdata.studentClass || '');
+          setCloudUserProfile({
+            uid: cred.user.uid,
+            firstName: String(pdata.firstName || ''),
+            lastName: String(pdata.lastName || ''),
+            fullName: String(pdata.fullName || cred.user.displayName || ''),
+            username: typeof pdata.username === 'string' ? pdata.username : undefined,
+            email: String(pdata.email || cred.user.email || ''),
+            phone: typeof pdata.phone === 'string' ? pdata.phone : undefined,
+            studentClass:
+              sClass === '5' || sClass === '6' || sClass === '7' || sClass === '8'
+                ? (sClass as StudentClassLevel)
+                : undefined,
+            authProvider: pdata.authProvider === 'google' ? 'google' : 'password',
+          });
+        }
+      } catch {
+        // Non-blocking profile fetch
+      }
+
+      const requires2fa = await checkAndQueueMfaForUser(cred.user);
+      if (requires2fa) {
+        return { ok: true, requires2fa: true };
+      }
+
       setIsAuthModalOpen(false);
       showToast(`Signed in as ${cred.user.displayName || cred.user.email}`);
       return { ok: true };
     } catch (err) {
+      const rawMsg = err instanceof Error ? err.message : String(err || '');
+      return {
+        ok: false,
+        conflictType: rawMsg.toLowerCase().includes('operation-not-allowed')
+          ? 'operation-not-allowed'
+          : undefined,
+        error: formatLiveSyncError(err, 'Invalid email/username or password.'),
+      };
+    }
+  };
+
+  const loginCustomerWithGoogle = async (phone?: string): Promise<AuthActionResult> => {
+    try {
+      const cred = await signInWithPopup(auth, googleProvider);
+      const user = cred.user;
+      const cleanPhone = phone && phone.trim().length >= 8 ? phone.trim().slice(0, 20) : '';
+      if (user && cleanPhone) {
+        setSavedPhonesByUid((prev) => ({
+          ...prev,
+          [user.uid]: cleanPhone,
+        }));
+      }
+
+      if (user && user.email) {
+        try {
+          const userRef = doc(db, 'users', user.uid);
+          const existingSnap = await getDoc(userRef);
+          if (!existingSnap.exists()) {
+            const nameParts = (user.displayName || user.email.split('@')[0] || 'Customer')
+              .trim()
+              .split(/\s+/);
+            const firstName = (nameParts[0] || 'Customer').slice(0, 60);
+            const lastName = (nameParts.slice(1).join(' ') || 'Member').slice(0, 60);
+            const fullName = `${firstName} ${lastName}`.trim().slice(0, 120);
+            await setDoc(userRef, {
+              uid: user.uid,
+              firstName,
+              lastName,
+              fullName,
+              email: user.email.toLowerCase(),
+              ...(cleanPhone ? { phone: cleanPhone } : {}),
+              authProvider: 'google',
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            });
+            setCloudUserProfile({
+              uid: user.uid,
+              firstName,
+              lastName,
+              fullName,
+              email: user.email.toLowerCase(),
+              phone: cleanPhone || undefined,
+              authProvider: 'google',
+            });
+          } else {
+            const pdata = existingSnap.data() as Record<string, unknown>;
+            if (cleanPhone && cleanPhone !== pdata.phone) {
+              await updateDoc(userRef, {
+                phone: cleanPhone,
+                updatedAt: serverTimestamp(),
+              }).catch(() => {});
+            }
+            const sClass = String(pdata.studentClass || '');
+            setCloudUserProfile({
+              uid: user.uid,
+              firstName: String(pdata.firstName || ''),
+              lastName: String(pdata.lastName || ''),
+              fullName: String(pdata.fullName || user.displayName || ''),
+              username: typeof pdata.username === 'string' ? pdata.username : undefined,
+              email: String(pdata.email || user.email || ''),
+              phone: cleanPhone || (typeof pdata.phone === 'string' ? pdata.phone : undefined),
+              studentClass:
+                sClass === '5' || sClass === '6' || sClass === '7' || sClass === '8'
+                  ? (sClass as StudentClassLevel)
+                  : undefined,
+              authProvider: pdata.authProvider === 'google' ? 'google' : 'password',
+            });
+          }
+        } catch {
+          // Non-blocking profile sync
+        }
+      }
+
+      const requires2fa = await checkAndQueueMfaForUser(user);
+      if (requires2fa) {
+        return { ok: true, requires2fa: true };
+      }
+
+      setIsAuthModalOpen(false);
+      showToast(`Signed in as ${user.displayName || user.email}`);
+      return { ok: true };
+    } catch (err) {
       return { ok: false, error: formatLiveSyncError(err, 'Google sign-in failed.') };
     }
+  };
+
+  const prepare2faSetup = (): MfaEnrollmentDraft | null => {
+    const label =
+      cloudUserProfile?.email || firebaseUser?.email || 'arefin-mart-customer';
+    const secret = generateBase32Secret(20);
+    const otpAuthUri = buildOtpAuthUri(label, secret, 'Arefin Mart');
+    const backupCodes = generateBackupCodes(6);
+    return { secret, otpAuthUri, backupCodes };
+  };
+
+  const enable2fa = async (
+    secret: string,
+    code: string,
+    backupCodes: string[]
+  ): Promise<AuthActionResult> => {
+    if (!firebaseUser || firebaseUser.isAnonymous || !firebaseUser.email) {
+      return { ok: false, error: 'Please sign in first to enable Two-Factor Authentication.' };
+    }
+    const cleanSecret = secret.toUpperCase().replace(/[^A-Z2-7]/g, '');
+    if (cleanSecret.length < 16 || cleanSecret.length > 64) {
+      return { ok: false, error: 'Invalid 2FA setup secret. Please restart setup.' };
+    }
+
+    const valid = await verifyTotpCode(cleanSecret, code);
+    if (!valid) {
+      return {
+        ok: false,
+        error:
+          'Incorrect 6-digit authenticator code. Confirm your authenticator clock is synced and enter the latest code.',
+      };
+    }
+
+    try {
+      const backupCodeHashes = await Promise.all(
+        backupCodes.slice(0, 8).map((c) => hashBackupCode(c))
+      );
+      await setDoc(doc(db, 'userMfa', firebaseUser.uid), {
+        uid: firebaseUser.uid,
+        enabled: true,
+        totpSecret: cleanSecret,
+        backupCodeHashes,
+        enabledAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      setCloudMfaConfig({
+        uid: firebaseUser.uid,
+        enabled: true,
+        totpSecret: cleanSecret,
+        backupCodeHashes,
+      });
+      persistMfaVerifiedUid(firebaseUser.uid);
+      setPendingMfaChallenge(null);
+      showToast('Two-Factor Authentication (2FA) enabled');
+      return { ok: true };
+    } catch (err) {
+      return {
+        ok: false,
+        error: formatLiveSyncError(err, 'Could not enable Two-Factor Authentication right now.'),
+      };
+    }
+  };
+
+  const verify2faChallenge = async (code: string): Promise<AuthActionResult> => {
+    if (!pendingMfaChallenge) {
+      return { ok: false, error: 'No pending 2FA verification challenge.' };
+    }
+    const trimmed = code.trim();
+    if (!trimmed) {
+      return { ok: false, error: 'Please enter your 6-digit authenticator code or backup code.' };
+    }
+
+    const totpValid = await verifyTotpCode(pendingMfaChallenge.totpSecret, trimmed);
+    if (totpValid) {
+      persistMfaVerifiedUid(pendingMfaChallenge.uid);
+      setPendingMfaChallenge(null);
+      setIsAuthModalOpen(false);
+      showToast('2FA verified — welcome back!');
+      return { ok: true };
+    }
+
+    const normalizedBackup = trimmed.replace(/[^a-zA-Z0-9]/g, '').toUpperCase();
+    if (normalizedBackup.length >= 6) {
+      const codeHash = await hashBackupCode(normalizedBackup);
+      const matchIdx = pendingMfaChallenge.backupCodeHashes.indexOf(codeHash);
+      if (matchIdx !== -1) {
+        const nextHashes = pendingMfaChallenge.backupCodeHashes.filter((_, idx) => idx !== matchIdx);
+        try {
+          await updateDoc(doc(db, 'userMfa', pendingMfaChallenge.uid), {
+            backupCodeHashes: nextHashes,
+            updatedAt: serverTimestamp(),
+          });
+        } catch {
+          // Allow login even if backup hash consumption update hits transient offline issue
+        }
+        setCloudMfaConfig((prev) =>
+          prev && prev.uid === pendingMfaChallenge.uid
+            ? { ...prev, backupCodeHashes: nextHashes }
+            : prev
+        );
+        persistMfaVerifiedUid(pendingMfaChallenge.uid);
+        setPendingMfaChallenge(null);
+        setIsAuthModalOpen(false);
+        showToast('Backup code accepted — 2FA verified');
+        return { ok: true };
+      }
+    }
+
+    return {
+      ok: false,
+      error: 'Invalid 6-digit code or backup recovery code. Please try again.',
+    };
+  };
+
+  const disable2fa = async (code: string): Promise<AuthActionResult> => {
+    if (!firebaseUser || !cloudMfaConfig || cloudMfaConfig.uid !== firebaseUser.uid) {
+      return { ok: false, error: 'Two-Factor Authentication is not currently enabled.' };
+    }
+    const trimmed = code.trim();
+    if (!trimmed) {
+      return { ok: false, error: 'Enter your current 6-digit authenticator code or a backup code.' };
+    }
+
+    let authorized = await verifyTotpCode(cloudMfaConfig.totpSecret, trimmed);
+    if (!authorized) {
+      const codeHash = await hashBackupCode(trimmed);
+      authorized = cloudMfaConfig.backupCodeHashes.includes(codeHash);
+    }
+
+    if (!authorized) {
+      return {
+        ok: false,
+        error: 'Incorrect verification code. Please check your authenticator app and try again.',
+      };
+    }
+
+    try {
+      await deleteDoc(doc(db, 'userMfa', firebaseUser.uid));
+      setCloudMfaConfig(null);
+      setPendingMfaChallenge(null);
+      persistMfaVerifiedUid(null);
+      showToast('Two-Factor Authentication disabled');
+      return { ok: true };
+    } catch (err) {
+      return {
+        ok: false,
+        error: formatLiveSyncError(err, 'Could not disable 2FA right now.'),
+      };
+    }
+  };
+
+  const cancel2faChallenge = async () => {
+    setPendingMfaChallenge(null);
+    setCloudMfaConfig(null);
+    persistMfaVerifiedUid(null);
+    try {
+      await signOut(auth);
+    } catch {
+      // Ignore signOut error cleanly
+    }
+    setIsAuthModalOpen(false);
+    showToast('Sign-in cancelled');
   };
 
   const loginDemoUser = async (_name: string, _email: string, phone: string) => {
@@ -2796,6 +3543,10 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const logoutDemoUser = async () => {
     try {
       await signOut(auth);
+      setCloudUserProfile(null);
+      setCloudMfaConfig(null);
+      setPendingMfaChallenge(null);
+      persistMfaVerifiedUid(null);
       setIsLocalAdmin(false);
       showToast('Signed out');
     } catch (err) {
@@ -2951,8 +3702,19 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         isAuthModalOpen,
         setIsAuthModalOpen,
         loginDemoUser,
+        registerCustomerWithEmail,
+        loginCustomerWithCredentials,
+        checkUsernameAvailability,
         loginCustomerWithGoogle,
         logoutDemoUser,
+        is2faEnabled,
+        mfaBackupCodesRemaining,
+        pendingMfaChallenge,
+        prepare2faSetup,
+        enable2fa,
+        disable2fa,
+        verify2faChallenge,
+        cancel2faChallenge,
         isAdmin,
         isFirebaseAdmin,
         adminEmail: isFirebaseAdmin

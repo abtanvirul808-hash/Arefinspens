@@ -22,6 +22,13 @@ service cloud.firestore {
       return request.auth != null;
     }
 
+    function isCustomer() {
+      return isSignedIn() &&
+        request.auth.token.email is string &&
+        request.auth.token.email.size() >= 3 &&
+        request.auth.token.email.size() <= 200;
+    }
+
     function isVerified() {
       return isSignedIn() &&
         request.auth.token.email_verified == true &&
@@ -34,6 +41,55 @@ service cloud.firestore {
         request.auth.token.email.lower() == 'a.b.tanvirul808@gmail.com' ||
         exists(/databases/$(database)/documents/admins/$(request.auth.uid))
       );
+    }
+
+    function isValidUsernameId(u) {
+      return u is string && u.size() >= 3 && u.size() <= 24 && u.matches('^[a-z0-9_]+$');
+    }
+
+    function isValidUserProfile(data) {
+      return data.keys().hasAll([
+        'uid', 'firstName', 'lastName', 'fullName', 'email', 'authProvider', 'createdAt', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'uid', 'firstName', 'lastName', 'fullName', 'username', 'email', 'phone', 'studentClass', 'authProvider', 'createdAt', 'updatedAt'
+      ]) &&
+      isValidId(data.uid) &&
+      data.firstName is string && data.firstName.size() >= 1 && data.firstName.size() <= 60 &&
+      data.lastName is string && data.lastName.size() >= 1 && data.lastName.size() <= 60 &&
+      data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 120 &&
+      (!('username' in data) || isValidUsernameId(data.username)) &&
+      data.email is string && data.email.size() >= 3 && data.email.size() <= 200 &&
+      (!('phone' in data) || (data.phone is string && data.phone.size() <= 20)) &&
+      (!('studentClass' in data) || (data.studentClass is string && data.studentClass in ['5', '6', '7', '8'])) &&
+      data.authProvider in ['password', 'google'] &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidUsernameLookup(data) {
+      return data.keys().hasAll(['username', 'email', 'uid', 'createdAt']) &&
+        data.keys().hasOnly(['username', 'email', 'uid', 'createdAt']) &&
+        isValidUsernameId(data.username) &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 200 &&
+        isValidId(data.uid) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidUserMfa(data) {
+      return data.keys().hasAll([
+        'uid', 'enabled', 'totpSecret', 'backupCodeHashes', 'enabledAt', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'uid', 'enabled', 'totpSecret', 'backupCodeHashes', 'enabledAt', 'updatedAt'
+      ]) &&
+      isValidId(data.uid) &&
+      data.enabled is bool &&
+      data.totpSecret is string && data.totpSecret.size() >= 16 && data.totpSecret.size() <= 64 && data.totpSecret.matches('^[A-Z2-7]+$') &&
+      data.backupCodeHashes is list && data.backupCodeHashes.size() <= 8 &&
+      (data.backupCodeHashes.size() == 0 || (data.backupCodeHashes[0] is string && data.backupCodeHashes[0].size() == 64)) &&
+      data.enabledAt is timestamp &&
+      data.updatedAt is timestamp;
     }
 
     function isValidCategory(cat) {
@@ -154,7 +210,7 @@ service cloud.firestore {
     }
 
     function isCustomerOrderStockDeduction() {
-      return isVerified() &&
+      return isCustomer() &&
         incoming().diff(existing()).affectedKeys().hasOnly(['inStock', 'stockCount', 'colors', 'orderCount', 'updatedAt']) &&
         existing().inStock == true &&
         existing().stockCount is number &&
@@ -225,7 +281,7 @@ service cloud.firestore {
     // Customer product ratings & public reviews (no PII stored)
     match /productRatings/{ratingId} {
       allow get, list: if true;
-      allow create: if isVerified() &&
+      allow create: if isCustomer() &&
         isValidId(ratingId) &&
         isValidProductRating(incoming()) &&
         incoming().id == ratingId &&
@@ -234,7 +290,7 @@ service cloud.firestore {
         exists(/databases/$(database)/documents/products/$(incoming().productId)) &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time;
-      allow update: if isVerified() &&
+      allow update: if isCustomer() &&
         isValidId(ratingId) &&
         isValidProductRating(incoming()) &&
         incoming().id == existing().id &&
@@ -245,7 +301,7 @@ service cloud.firestore {
         incoming().updatedAt == request.time;
       allow delete: if isValidId(ratingId) && (
         isAdmin() ||
-        (isVerified() && existing().userId == request.auth.uid)
+        (isCustomer() && existing().userId == request.auth.uid)
       );
     }
 
@@ -253,18 +309,13 @@ service cloud.firestore {
     match /orders/{orderId} {
       allow get: if isValidId(orderId) && (
         isAdmin() ||
-        (isVerified() && (
-          existing().userId == request.auth.uid ||
-          existing().userEmail == request.auth.token.email
-        ))
+        (isCustomer() && existing().userId == request.auth.uid) ||
+        (isVerified() && existing().userEmail == request.auth.token.email)
       );
-      allow list: if isAdmin() || (
-        isVerified() && (
-          resource.data.userId == request.auth.uid ||
-          resource.data.userEmail == request.auth.token.email
-        )
-      );
-      allow create: if isVerified() &&
+      allow list: if isAdmin() ||
+        (isCustomer() && resource.data.userId == request.auth.uid) ||
+        (isVerified() && resource.data.userEmail == request.auth.token.email);
+      allow create: if isCustomer() &&
         isValidId(orderId) &&
         isValidOrder(incoming()) &&
         incoming().city in ['Sylhet Uposhahr', 'Al Amanah Academy'] &&
@@ -287,6 +338,74 @@ service cloud.firestore {
         incoming().diff(existing()).affectedKeys().hasOnly(['currentStageIndex', 'updatedAt']) &&
         isAdmin();
       allow delete: if isValidId(orderId) && isAdmin();
+    }
+
+    // Private customer profile records (owner + verified admin only)
+    match /users/{uid} {
+      allow get: if isValidId(uid) && (
+        isAdmin() ||
+        (isCustomer() && request.auth.uid == uid)
+      );
+      allow list: if isAdmin();
+      allow create: if isCustomer() &&
+        isValidId(uid) &&
+        request.auth.uid == uid &&
+        isValidUserProfile(incoming()) &&
+        incoming().uid == uid &&
+        incoming().email.lower() == request.auth.token.email.lower() &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isCustomer() &&
+        isValidId(uid) &&
+        request.auth.uid == uid &&
+        isValidUserProfile(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().email == existing().email &&
+        incoming().authProvider == existing().authProvider &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (!('username' in existing()) || incoming().username == existing().username);
+      allow delete: if isValidId(uid) && isAdmin();
+    }
+
+    // Unique username index (direct get only; collection listing blocked to prevent enumeration)
+    match /usernames/{usernameId} {
+      allow get: if isValidUsernameId(usernameId);
+      allow list: if false;
+      allow create: if isCustomer() &&
+        isValidUsernameId(usernameId) &&
+        isValidUsernameLookup(incoming()) &&
+        incoming().username == usernameId &&
+        incoming().uid == request.auth.uid &&
+        incoming().email.lower() == request.auth.token.email.lower() &&
+        incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isValidUsernameId(usernameId) && isAdmin();
+    }
+
+    // Owner-only 2FA (TOTP secret + hashed backup codes; never readable by other users or listable)
+    match /userMfa/{uid} {
+      allow get: if isValidId(uid) && isCustomer() && request.auth.uid == uid;
+      allow list: if false;
+      allow create: if isValidId(uid) &&
+        isCustomer() &&
+        request.auth.uid == uid &&
+        isValidUserMfa(incoming()) &&
+        incoming().uid == uid &&
+        incoming().enabled == true &&
+        incoming().enabledAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(uid) &&
+        isCustomer() &&
+        request.auth.uid == uid &&
+        isValidUserMfa(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().enabledAt == existing().enabledAt &&
+        incoming().updatedAt == request.time;
+      allow delete: if isValidId(uid) && (
+        isAdmin() ||
+        (isCustomer() && request.auth.uid == uid)
+      );
     }
 
     function isValidChatPlatform(platform) {
@@ -400,7 +519,7 @@ service cloud.firestore {
     match /meta/{metaId} {
       allow get: if isValidId(metaId) && metaId != 'chatWidget';
       allow list: if false;
-      allow create: if isVerified() &&
+      allow create: if isCustomer() &&
         isValidId(metaId) &&
         metaId != 'chatWidget' &&
         isValidStoreMeta(incoming()) &&
@@ -409,7 +528,7 @@ service cloud.firestore {
           isAdmin() ||
           (metaId == 'orderCounter' && incoming().keys().hasOnly(['lastOrderNumber', 'updatedAt']) && incoming().lastOrderNumber == 1)
         );
-      allow update: if isVerified() &&
+      allow update: if isCustomer() &&
         isValidId(metaId) &&
         metaId != 'chatWidget' &&
         isValidStoreMeta(incoming()) &&

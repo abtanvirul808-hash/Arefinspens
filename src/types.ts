@@ -181,11 +181,28 @@ export interface StorePreferences {
   textSize: 'compact' | 'standard' | 'comfortable';
 }
 
+export type StudentClassLevel = '5' | '6' | '7' | '8';
+
 export interface DemoUser {
   uid?: string;
   name: string;
+  firstName?: string;
+  lastName?: string;
+  username?: string;
   email: string;
   phone: string;
+  studentClass?: StudentClassLevel;
+  authProvider?: 'password' | 'google';
+}
+
+export interface RegisterCustomerInput {
+  firstName: string;
+  lastName: string;
+  username: string;
+  email: string;
+  phone: string;
+  studentClass: StudentClassLevel;
+  password: string;
 }
 
 export type FloatingChatIconStyle =
