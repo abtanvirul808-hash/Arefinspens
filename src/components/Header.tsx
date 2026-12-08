@@ -158,7 +158,7 @@ export const Header: React.FC = () => {
 
             {catOpen && (
               <div
-                className="liquid-glass-menu absolute left-0 mt-3 w-72 p-2.5 z-50 space-y-2"
+                className="animate-dropdown-in liquid-glass-menu absolute left-0 mt-3 w-72 p-2.5 z-50 space-y-2"
                 role="menu"
               >
                 <div className="space-y-1">
@@ -326,7 +326,7 @@ export const Header: React.FC = () => {
           <button
             type="button"
             onClick={() => setIsSearchOpen(true)}
-            className={`w-9 h-9 sm:w-10 sm:h-10 rounded-full border bg-[var(--bg-card)] inline-flex items-center justify-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
+            className={`w-9 h-9 sm:w-10 sm:h-10 rounded-full border bg-[var(--bg-card)] inline-flex items-center justify-center transition-all duration-200 hover:-translate-y-0.5 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
               isSearchOpen
                 ? 'border-accent text-accent-bright'
                 : 'border-[var(--border-subtle)] text-[var(--text-main)] hover:border-accent hover:text-accent-bright'
@@ -342,16 +342,16 @@ export const Header: React.FC = () => {
           <button
             type="button"
             onClick={toggleTheme}
-            className="w-9 h-9 sm:w-10 sm:h-10 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-card)] text-[var(--text-main)] hover:border-accent hover:text-accent-bright inline-flex items-center justify-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+            className="w-9 h-9 sm:w-10 sm:h-10 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-card)] text-[var(--text-main)] hover:border-accent hover:text-accent-bright inline-flex items-center justify-center transition-all duration-200 hover:-translate-y-0.5 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
             aria-label={
               preferences.theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'
             }
             title={preferences.theme === 'dark' ? 'Light theme' : 'Dark theme'}
           >
             {preferences.theme === 'dark' ? (
-              <Sun className="w-[17px] h-[17px] sm:w-[18px] sm:h-[18px]" />
+              <Sun className="w-[17px] h-[17px] sm:w-[18px] sm:h-[18px] transition-transform duration-300 hover:rotate-45" />
             ) : (
-              <Moon className="w-[17px] h-[17px] sm:w-[18px] sm:h-[18px]" />
+              <Moon className="w-[17px] h-[17px] sm:w-[18px] sm:h-[18px] transition-transform duration-300 hover:-rotate-12" />
             )}
           </button>
 
@@ -359,7 +359,7 @@ export const Header: React.FC = () => {
           <button
             type="button"
             onClick={() => setIsSettingsOpen(!isSettingsOpen)}
-            className={`w-9 h-9 sm:w-10 sm:h-10 rounded-full border bg-[var(--bg-card)] inline-flex items-center justify-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
+            className={`w-9 h-9 sm:w-10 sm:h-10 rounded-full border bg-[var(--bg-card)] inline-flex items-center justify-center transition-all duration-200 hover:-translate-y-0.5 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
               isSettingsOpen
                 ? 'border-accent text-accent-bright'
                 : 'border-[var(--border-subtle)] text-[var(--text-main)] hover:border-accent hover:text-accent-bright'
@@ -368,14 +368,14 @@ export const Header: React.FC = () => {
             aria-expanded={isSettingsOpen}
             title="Display Settings"
           >
-            <Settings className="w-[17px] h-[17px] sm:w-[18px] sm:h-[18px]" />
+            <Settings className="w-[17px] h-[17px] sm:w-[18px] sm:h-[18px] transition-transform duration-300 hover:rotate-45" />
           </button>
 
           {/* Admin Portal Icon immediately beside Settings Icon */}
           <button
             type="button"
             onClick={() => setIsAdminModalOpen(true)}
-            className={`relative w-9 h-9 sm:w-10 sm:h-10 rounded-full border bg-[var(--bg-card)] inline-flex items-center justify-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
+            className={`relative w-9 h-9 sm:w-10 sm:h-10 rounded-full border bg-[var(--bg-card)] inline-flex items-center justify-center transition-all duration-200 hover:-translate-y-0.5 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
               isAdminModalOpen || isAdmin
                 ? 'border-accent text-accent-bright'
                 : 'border-[var(--border-subtle)] text-[var(--text-main)] hover:border-accent hover:text-accent-bright'
@@ -397,7 +397,7 @@ export const Header: React.FC = () => {
           <button
             type="button"
             onClick={() => setIsAuthModalOpen(true)}
-            className="hidden sm:inline-flex w-10 h-10 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-card)] text-[var(--text-main)] hover:border-accent hover:text-accent-bright items-center justify-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+            className="hidden sm:inline-flex w-10 h-10 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-card)] text-[var(--text-main)] hover:border-accent hover:text-accent-bright items-center justify-center transition-all duration-200 hover:-translate-y-0.5 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
             aria-label="Account profile"
             title={demoUser ? `Signed in: ${demoUser.name}` : 'Account'}
           >
@@ -408,7 +408,7 @@ export const Header: React.FC = () => {
           <button
             type="button"
             onClick={() => setIsAuthModalOpen(true)}
-            className="hidden md:inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-xs sm:text-sm font-semibold cta-glow-red transition-all whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-bright"
+            className="hidden md:inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-xs sm:text-sm font-semibold cta-glow-red hover:-translate-y-0.5 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-bright"
           >
             <span>{demoUser ? demoUser.name.split(' ')[0] : 'Login / Register'}</span>
             <ArrowRight className="w-3.5 h-3.5" />
@@ -418,12 +418,12 @@ export const Header: React.FC = () => {
           <button
             type="button"
             onClick={() => setIsCartDrawerOpen(true)}
-            className="relative w-9 h-9 sm:w-10 sm:h-10 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-card)] text-[var(--text-main)] hover:border-accent hover:text-accent-bright inline-flex items-center justify-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+            className="relative w-9 h-9 sm:w-10 sm:h-10 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-card)] text-[var(--text-main)] hover:border-accent hover:text-accent-bright inline-flex items-center justify-center transition-all duration-200 hover:-translate-y-0.5 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
             aria-label={`Shopping cart with ${cartCount} items`}
           >
             <ShoppingCart className="w-[17px] h-[17px] sm:w-[18px] sm:h-[18px]" />
             <span
-              className="absolute -top-1 -right-1 min-w-[19px] sm:min-w-[20px] h-[19px] sm:h-5 px-1 rounded-full bg-accent text-[var(--accent-cta-text)] text-[10px] sm:text-[11px] font-bold font-mono-num flex items-center justify-center shadow-[0_0_10px_rgba(var(--accent-rgb),0.75)] transition-transform duration-150"
+              className="animate-badge-bump absolute -top-1 -right-1 min-w-[19px] sm:min-w-[20px] h-[19px] sm:h-5 px-1 rounded-full bg-accent text-[var(--accent-cta-text)] text-[10px] sm:text-[11px] font-bold font-mono-num flex items-center justify-center shadow-[0_0_10px_rgba(var(--accent-rgb),0.75)]"
               key={cartCount}
             >
               {cartCount}
@@ -434,7 +434,7 @@ export const Header: React.FC = () => {
 
       {/* Mobile & Tablet Navigation Drawer */}
       {mobileOpen && (
-        <div className="lg:hidden border-t border-accent/30 bg-white/95 dark:bg-[var(--bg-secondary)]/95 backdrop-blur-xl px-4 py-4 space-y-3 max-h-[calc(100dvh-4rem)] overflow-y-auto overscroll-contain">
+        <div className="animate-menu-drop-in lg:hidden border-t border-accent/30 bg-white/95 dark:bg-[var(--bg-secondary)]/95 backdrop-blur-xl px-4 py-4 space-y-3 max-h-[calc(100dvh-4rem)] overflow-y-auto overscroll-contain">
           <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
             <button
               type="button"

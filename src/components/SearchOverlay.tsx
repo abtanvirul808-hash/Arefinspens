@@ -435,12 +435,12 @@ export const SearchOverlay: React.FC = () => {
     >
       {/* Backdrop */}
       <div
-        className="fixed inset-0 bg-black/75 backdrop-blur-sm"
+        className="animate-backdrop-in fixed inset-0 bg-black/75 backdrop-blur-sm"
         onClick={() => setIsSearchOpen(false)}
       />
 
       {/* Search Command Overlay */}
-      <div className="relative z-10 w-full max-w-2xl rounded-2xl border border-accent/45 bg-white dark:bg-[var(--bg-secondary)] shadow-[0_24px_64px_-12px_rgba(0,0,0,0.75)] flex flex-col max-h-[92dvh] sm:max-h-[86dvh] overflow-hidden">
+      <div className="animate-modal-in relative z-10 w-full max-w-2xl rounded-2xl border border-accent/45 bg-white dark:bg-[var(--bg-secondary)] shadow-[0_24px_64px_-12px_rgba(0,0,0,0.75)] flex flex-col max-h-[92dvh] sm:max-h-[86dvh] overflow-hidden">
         {/* Top Input Row */}
         <div className="flex items-center gap-2.5 sm:gap-3 px-3.5 sm:px-4 py-3 sm:py-3.5 border-b border-[var(--border-subtle)] bg-[var(--bg-input)]">
           {isCatalogLoading ? (

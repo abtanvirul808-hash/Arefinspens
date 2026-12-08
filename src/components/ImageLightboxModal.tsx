@@ -58,7 +58,7 @@ export const ImageLightboxModal: React.FC<ImageLightboxModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-[80] bg-black/95 backdrop-blur-md flex flex-col select-none"
+      className="animate-backdrop-in fixed inset-0 z-[80] bg-black/95 backdrop-blur-md flex flex-col select-none"
       role="dialog"
       aria-modal="true"
       aria-label={`${title} full-screen viewer`}

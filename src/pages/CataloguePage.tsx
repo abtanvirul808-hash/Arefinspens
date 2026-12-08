@@ -40,7 +40,14 @@ const SORT_OPTIONS: {
 ];
 
 export const CataloguePage: React.FC = () => {
-  const { selectedCategory, navigate, searchQuery, setSearchQuery, products } = useStore();
+  const {
+    selectedCategory,
+    navigate,
+    searchQuery,
+    setSearchQuery,
+    products,
+    isCatalogLoading,
+  } = useStore();
 
   const sliderMin = 20;
   const sliderMax = 500;
@@ -638,7 +645,7 @@ export const CataloguePage: React.FC = () => {
 
                   {sortMenuOpen && (
                     <div
-                      className="liquid-glass-menu absolute right-0 mt-2.5 w-64 max-w-[calc(100vw-2rem)] p-2.5 z-50 space-y-1.5"
+                      className="animate-dropdown-in liquid-glass-menu absolute right-0 mt-2.5 w-64 max-w-[calc(100vw-2rem)] p-2.5 z-50 space-y-1.5"
                       role="listbox"
                       aria-labelledby="catalogue-sort"
                     >
@@ -689,7 +696,30 @@ export const CataloguePage: React.FC = () => {
           </div>
 
           {/* Product Grid */}
-          {filteredProducts.length === 0 ? (
+          {isCatalogLoading && products.length === 0 ? (
+            <div
+              className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-5 sm:gap-6"
+              aria-label="Loading products"
+            >
+              {Array.from({ length: 6 }).map((_, idx) => (
+                <div
+                  key={idx}
+                  className="product-card-surface rounded-2xl border border-[var(--border-subtle)] overflow-hidden flex flex-col animate-pulse"
+                >
+                  <div className="aspect-[4/3] w-full bg-[var(--bg-card-elevated)]" />
+                  <div className="p-4 space-y-3">
+                    <div className="h-3 w-24 rounded bg-[var(--bg-card-elevated)]" />
+                    <div className="h-5 w-4/5 rounded bg-[var(--bg-card-elevated)]" />
+                    <div className="h-3.5 w-full rounded bg-[var(--bg-card-elevated)]" />
+                    <div className="pt-2 flex items-center justify-between">
+                      <div className="h-8 w-20 rounded-lg bg-[var(--bg-card-elevated)]" />
+                      <div className="h-9 w-32 rounded-xl bg-[var(--bg-card-elevated)]" />
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          ) : filteredProducts.length === 0 ? (
             isViewingOtherOnly && otherProductsCount === 0 ? (
               <div className="rounded-2xl border border-accent/45 bg-[var(--bg-card)] p-10 sm:p-14 text-center space-y-4">
                 <div className="w-16 h-16 rounded-2xl border border-accent/45 bg-accent/10 mx-auto flex items-center justify-center">
@@ -738,8 +768,8 @@ export const CataloguePage: React.FC = () => {
             )
           ) : (
             <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-5 sm:gap-6">
-              {filteredProducts.map((product) => (
-                <ProductCard key={product.id} product={product} />
+              {filteredProducts.map((product, idx) => (
+                <ProductCard key={product.id} product={product} priority={idx < 3} />
               ))}
             </div>
           )}
@@ -750,10 +780,10 @@ export const CataloguePage: React.FC = () => {
       {mobileFilterOpen && (
         <div className="fixed inset-0 z-50 lg:hidden flex justify-start" role="dialog" aria-modal="true" aria-label="Product Filters">
           <div
-            className="fixed inset-0 bg-black/70 backdrop-blur-sm"
+            className="animate-backdrop-in fixed inset-0 bg-black/70 backdrop-blur-sm"
             onClick={() => setMobileFilterOpen(false)}
           />
-          <div className="relative z-10 w-[min(86vw,340px)] h-[100dvh] bg-white dark:bg-[var(--bg-secondary)] border-r border-accent/40 p-5 overflow-y-auto space-y-4">
+          <div className="animate-drawer-left-in relative z-10 w-[min(86vw,340px)] h-[100dvh] bg-white dark:bg-[var(--bg-secondary)] border-r border-accent/40 p-5 overflow-y-auto space-y-4">
             <div className="flex items-center justify-between">
               <span className="font-display text-base font-bold text-[var(--text-main)]">
                 Filter Collection

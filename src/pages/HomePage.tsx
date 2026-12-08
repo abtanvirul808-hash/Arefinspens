@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowRight,
   Award,
@@ -15,18 +15,24 @@ import {
   HOMEPAGE_CATEGORIES,
   isOtherProduct,
   isProductCurrentlyFeatured,
+  PEN_CATEGORIES,
+  PEN_CATEGORY_IDS,
   sortFeaturedProducts,
 } from '../data/products';
 import { PRODUCT_IMAGES } from '../data/productImages';
 import { SAMPLE_TESTIMONIALS } from '../data/storeConfig';
+import { CategoryId } from '../types';
 import { CategoryVectorIcon, SparkleAccentIcon } from '../components/BrandIcons';
 import { ProductCard } from '../components/ProductCard';
 import { SafeImage } from '../components/SafeImage';
 import { FadeUp } from '../components/FadeUp';
 
+type HomeShowcaseTab = 'top' | 'all-pens' | (typeof PEN_CATEGORY_IDS)[number];
+
 export const HomePage: React.FC = () => {
-  const { navigate, products } = useStore();
+  const { navigate, products, isCatalogLoading } = useStore();
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const [showcaseTab, setShowcaseTab] = useState<HomeShowcaseTab>('top');
 
   const hasTimedFeatured = products.some(
     (p) =>
@@ -54,9 +60,42 @@ export const HomePage: React.FC = () => {
     return () => window.clearInterval(timer);
   }, [hasTimedFeatured, hasSoonExpiringFeatured]);
 
-  const featuredProducts = sortFeaturedProducts(
-    products.filter((p) => isProductCurrentlyFeatured(p, nowMs))
-  ).slice(0, 8);
+  const penProducts = useMemo(
+    () =>
+      products.filter((p) =>
+        PEN_CATEGORY_IDS.includes(p.category as (typeof PEN_CATEGORY_IDS)[number])
+      ),
+    [products]
+  );
+
+  const featuredProducts = useMemo(
+    () =>
+      sortFeaturedProducts(
+        products.filter((p) => isProductCurrentlyFeatured(p, nowMs))
+      ),
+    [products, nowMs]
+  );
+
+  // Build immediate above-the-fold pen shelf: featured first (if any), filled with top pens
+  const showcaseProducts = useMemo(() => {
+    if (showcaseTab === 'top') {
+      if (featuredProducts.length >= 8) {
+        return featuredProducts.slice(0, 8);
+      }
+      const featuredIds = new Set(featuredProducts.map((p) => p.id));
+      const pool = penProducts.length > 0 ? penProducts : products;
+      const topFill = pool.filter((p) => !featuredIds.has(p.id));
+      return [...featuredProducts, ...topFill].slice(0, 8);
+    }
+
+    if (showcaseTab === 'all-pens') {
+      const pool = penProducts.length > 0 ? penProducts : products;
+      return pool.slice(0, 8);
+    }
+
+    return penProducts.filter((p) => p.category === showcaseTab).slice(0, 8);
+  }, [showcaseTab, featuredProducts, penProducts, products]);
+
   const otherProductsCount = products.filter((p) => isOtherProduct(p)).length;
 
   const scrollToCategories = () => {
@@ -66,35 +105,36 @@ export const HomePage: React.FC = () => {
 
   return (
     <div className="relative z-10">
-      {/* 1. HERO SECTION (Clean, centered, typography-focused — no pen photography in hero) */}
-      <section className="relative pt-10 pb-12 sm:pt-16 sm:pb-20 lg:pt-24 lg:pb-28 px-4 sm:px-6 lg:px-8">
+      {/* 1. HERO SECTION */}
+      <section className="relative min-h-[74vh] sm:min-h-[80vh] flex items-center justify-center pt-16 pb-20 sm:pt-24 sm:pb-28 lg:pt-32 lg:pb-36 px-4 sm:px-6 lg:px-8">
         <div
-          className="pointer-events-none absolute inset-x-0 top-12 mx-auto w-[min(720px,90vw)] h-[320px] rounded-full opacity-30 dark:opacity-55 blur-3xl"
+          className="animate-ambient-glow pointer-events-none absolute inset-x-0 top-1/2 mx-auto w-[min(980px,96vw)] h-[440px] rounded-full opacity-35 dark:opacity-60"
           style={{
             background:
-              'radial-gradient(circle, rgba(var(--accent-rgb), 0.24) 0%, rgba(var(--accent-deep-rgb), 0.08) 55%, transparent 75%)',
+              'radial-gradient(circle, rgba(var(--accent-rgb), 0.25) 0%, rgba(var(--accent-deep-rgb), 0.09) 55%, transparent 76%)',
           }}
           aria-hidden="true"
         />
 
-        <div className="relative max-w-4xl mx-auto text-center space-y-7">
-          {/* Decorative Horizontal Separator + Centered Pill */}
-          <div className="flex items-center justify-center gap-4">
-            <span className="hidden sm:block h-px w-20 bg-gradient-to-r from-transparent to-accent/60" />
-            <div className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full border border-accent/45 bg-white/80 dark:bg-[var(--bg-card)]/85 backdrop-blur-md shadow-[0_0_24px_rgba(var(--accent-rgb),0.16)]">
-              <SparkleAccentIcon className="w-3.5 h-3.5 shrink-0" />
+        <div className="relative max-w-6xl mx-auto text-center space-y-9">
+          {/* Decorative Horizontal Separator + Centered Tag */}
+          <div className="animate-hero-in flex items-center justify-center gap-5">
+            <span className="hidden sm:block h-px w-28 bg-gradient-to-r from-transparent to-accent/60" />
+            <div className="inline-flex items-center gap-2.5 px-5 py-2 rounded-full border border-accent/45 bg-white/80 dark:bg-[var(--bg-card)]/85 backdrop-blur-md shadow-[0_0_24px_rgba(var(--accent-rgb),0.16)]">
+              <SparkleAccentIcon className="w-4 h-4 shrink-0" />
               <span className="text-xs sm:text-sm font-medium text-[var(--text-main)]">
                 Discover Your Next Favourite Pen
               </span>
             </div>
-            <span className="hidden sm:block h-px w-20 bg-gradient-to-l from-transparent to-accent/60" />
+            <span className="hidden sm:block h-px w-28 bg-gradient-to-l from-transparent to-accent/60" />
           </div>
 
           {/* Large Hero Headline */}
           <h1
-            className="font-display font-extrabold tracking-tight text-[var(--text-main)] leading-[1.08] max-w-3xl mx-auto"
+            className="animate-hero-in font-display font-extrabold tracking-tight text-[var(--text-main)] leading-[1.05] max-w-5xl mx-auto"
             style={{
-              fontSize: 'clamp(2.25rem, 4.5vw, 4rem)',
+              animationDelay: '65ms',
+              fontSize: 'clamp(2.6rem, 5.8vw, 5.25rem)',
               textWrap: 'balance',
             }}
           >
@@ -105,26 +145,32 @@ export const HomePage: React.FC = () => {
           </h1>
 
           {/* Description */}
-          <p className="text-base sm:text-lg text-[var(--text-secondary)] max-w-2xl mx-auto leading-relaxed">
+          <p
+            className="animate-hero-in text-base sm:text-xl lg:text-2xl text-[var(--text-secondary)] max-w-3xl mx-auto leading-relaxed"
+            style={{ animationDelay: '130ms' }}
+          >
             Explore premium writing instruments designed for creativity, comfort, precision, and
             everyday inspiration.
           </p>
 
           {/* Two CTA Buttons */}
-          <div className="flex flex-col sm:flex-row items-center justify-center gap-3.5 pt-2">
+          <div
+            className="animate-hero-in flex flex-col sm:flex-row items-center justify-center gap-4 pt-3"
+            style={{ animationDelay: '190ms' }}
+          >
             <button
               type="button"
               onClick={() => navigate('shop', { category: 'all-pens' })}
-              className="w-full sm:w-auto px-7 py-3.5 rounded-full text-sm sm:text-base font-semibold cta-glow-red inline-flex items-center justify-center gap-2 transition-all hover:-translate-y-0.5"
+              className="group w-full sm:w-auto px-9 py-4 rounded-full text-base font-semibold cta-glow-red inline-flex items-center justify-center gap-2.5 hover:-translate-y-0.5"
             >
-              <span>Shop Collection</span>
-              <ArrowRight className="w-4 h-4" />
+              <span>Shop All Pens</span>
+              <ArrowRight className="w-4 h-4 transition-transform duration-200 group-hover:translate-x-1" />
             </button>
 
             <button
               type="button"
               onClick={scrollToCategories}
-              className="w-full sm:w-auto px-7 py-3.5 rounded-full text-sm sm:text-base font-semibold border border-accent/65 text-[var(--text-main)] hover:bg-accent/10 hover:border-accent-bright inline-flex items-center justify-center gap-2 transition-all"
+              className="w-full sm:w-auto px-9 py-4 rounded-full text-base font-semibold border border-accent/65 text-[var(--text-main)] hover:bg-accent/10 hover:border-accent-bright inline-flex items-center justify-center gap-2.5 transition-all duration-200 hover:-translate-y-0.5 active:scale-[0.98]"
             >
               <span>Explore Categories</span>
             </button>
@@ -134,7 +180,182 @@ export const HomePage: React.FC = () => {
 
       <div className="section-hairline max-w-6xl mx-auto" />
 
-      {/* 2. PRODUCT CATEGORY SECTION */}
+      {/* 2. INSTANT PEN SHOWCASE — Immediately shown when a customer enters the site */}
+      <section id="home-pens-showcase" className="py-8 sm:py-11 lg:py-14 px-4 sm:px-6 lg:px-8">
+        <div className="max-w-7xl mx-auto space-y-6">
+          <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
+            <div className="space-y-1.5 max-w-2xl">
+              <h2 className="font-display text-2xl sm:text-3xl lg:text-4xl font-bold tracking-tight text-[var(--text-main)]">
+                {showcaseTab === 'top' && featuredProducts.length > 0 ? (
+                  <>
+                    Featured &amp; Popular <span className="text-accent">Pens</span>
+                  </>
+                ) : (
+                  <>
+                    Ready to Write <span className="text-accent">Pens</span>
+                  </>
+                )}
+              </h2>
+              <p className="text-xs sm:text-sm text-[var(--text-secondary)]">
+                Top gel, ballpoint, marker, mechanical pencil, and highlighter picks ready for Sylhet Uposhahr delivery.
+              </p>
+            </div>
+
+            <button
+              type="button"
+              onClick={() =>
+                navigate('shop', {
+                  category:
+                    showcaseTab === 'top' || showcaseTab === 'all-pens'
+                      ? 'all-pens'
+                      : (showcaseTab as CategoryId),
+                })
+              }
+              className="self-start md:self-auto text-sm font-semibold text-accent dark:text-accent-bright hover:underline inline-flex items-center gap-1.5 whitespace-nowrap"
+            >
+              <span>Browse Full Catalogue</span>
+              <ArrowRight className="w-4 h-4" />
+            </button>
+          </div>
+
+          {/* Quick Category Switcher */}
+          <div
+            className="flex items-center gap-2 overflow-x-auto pb-1 -mx-1 px-1"
+            role="tablist"
+            aria-label="Quick pen category filter"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={showcaseTab === 'top'}
+              onClick={() => setShowcaseTab('top')}
+              className={`shrink-0 px-3.5 py-2 rounded-xl border text-xs font-semibold whitespace-nowrap transition-colors ${
+                showcaseTab === 'top'
+                  ? 'border-accent bg-accent text-[var(--accent-cta-text)] shadow-[0_4px_14px_-4px_rgba(var(--accent-rgb),0.5)]'
+                  : 'border-[var(--border-subtle)] bg-[var(--bg-card)] text-[var(--text-secondary)] hover:border-accent/60 hover:text-[var(--text-main)]'
+              }`}
+            >
+              Popular Picks
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={showcaseTab === 'all-pens'}
+              onClick={() => setShowcaseTab('all-pens')}
+              className={`shrink-0 px-3.5 py-2 rounded-xl border text-xs font-semibold whitespace-nowrap transition-colors ${
+                showcaseTab === 'all-pens'
+                  ? 'border-accent bg-accent text-[var(--accent-cta-text)] shadow-[0_4px_14px_-4px_rgba(var(--accent-rgb),0.5)]'
+                  : 'border-[var(--border-subtle)] bg-[var(--bg-card)] text-[var(--text-secondary)] hover:border-accent/60 hover:text-[var(--text-main)]'
+              }`}
+            >
+              All Pens
+            </button>
+            {PEN_CATEGORIES.map((cat) => {
+              const active = showcaseTab === cat.id;
+              return (
+                <button
+                  key={cat.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => setShowcaseTab(cat.id)}
+                  className={`shrink-0 px-3.5 py-2 rounded-xl border text-xs font-semibold whitespace-nowrap inline-flex items-center gap-1.5 transition-colors ${
+                    active
+                      ? 'border-accent bg-accent text-[var(--accent-cta-text)] shadow-[0_4px_14px_-4px_rgba(var(--accent-rgb),0.5)]'
+                      : 'border-[var(--border-subtle)] bg-[var(--bg-card)] text-[var(--text-secondary)] hover:border-accent/60 hover:text-[var(--text-main)]'
+                  }`}
+                >
+                  <CategoryVectorIcon category={cat.id} className="w-3.5 h-3.5 shrink-0" />
+                  <span>{cat.label}</span>
+                </button>
+              );
+            })}
+          </div>
+
+          {isCatalogLoading && products.length === 0 ? (
+            <div
+              className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5 sm:gap-6"
+              aria-label="Loading pens"
+            >
+              {Array.from({ length: 8 }).map((_, idx) => (
+                <div
+                  key={idx}
+                  className="product-card-surface rounded-2xl border border-[var(--border-subtle)] overflow-hidden flex flex-col animate-pulse"
+                >
+                  <div className="aspect-[4/3] w-full bg-[var(--bg-card-elevated)]" />
+                  <div className="p-4 space-y-3">
+                    <div className="h-3 w-24 rounded bg-[var(--bg-card-elevated)]" />
+                    <div className="h-5 w-4/5 rounded bg-[var(--bg-card-elevated)]" />
+                    <div className="h-3.5 w-full rounded bg-[var(--bg-card-elevated)]" />
+                    <div className="pt-2 flex items-center justify-between">
+                      <div className="h-8 w-20 rounded-lg bg-[var(--bg-card-elevated)]" />
+                      <div className="h-9 w-32 rounded-xl bg-[var(--bg-card-elevated)]" />
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          ) : showcaseProducts.length > 0 ? (
+            <>
+              <div
+                key={showcaseTab}
+                className="animate-page-enter grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5 sm:gap-6"
+              >
+                {showcaseProducts.map((product, idx) => (
+                  <ProductCard
+                    key={product.id}
+                    product={product}
+                    priority={idx < 4}
+                    featuredTimeLeft={
+                      isProductCurrentlyFeatured(product, nowMs) &&
+                      typeof product.featuredUntilMs === 'number' &&
+                      Number.isFinite(product.featuredUntilMs) &&
+                      product.featuredUntilMs > nowMs
+                        ? formatFeaturedRemainingTime(product.featuredUntilMs, nowMs)
+                        : undefined
+                    }
+                  />
+                ))}
+              </div>
+
+              <div className="text-center pt-1">
+                <button
+                  type="button"
+                  onClick={() =>
+                    navigate('shop', {
+                      category:
+                        showcaseTab === 'top' || showcaseTab === 'all-pens'
+                          ? 'all-pens'
+                          : (showcaseTab as CategoryId),
+                    })
+                  }
+                  className="px-7 py-3 rounded-full text-sm font-semibold cta-glow-red inline-flex items-center gap-2 transition-all hover:-translate-y-0.5"
+                >
+                  <span>View All Products</span>
+                  <ArrowRight className="w-4 h-4" />
+                </button>
+              </div>
+            </>
+          ) : (
+            <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-8 text-center space-y-3">
+              <p className="font-display text-base font-semibold text-[var(--text-main)]">
+                No pens listed in this category yet
+              </p>
+              <button
+                type="button"
+                onClick={() => setShowcaseTab('top')}
+                className="px-5 py-2 rounded-xl text-xs font-semibold cta-glow-red"
+              >
+                Show All Available Pens
+              </button>
+            </div>
+          )}
+        </div>
+      </section>
+
+      <div className="section-hairline max-w-6xl mx-auto" />
+
+      {/* 3. PRODUCT CATEGORY SECTION */}
       <section id="home-categories" className="py-12 sm:py-16 lg:py-20 px-4 sm:px-6 lg:px-8">
         <div className="max-w-7xl mx-auto space-y-8 sm:space-y-10">
           <FadeUp className="text-center max-w-2xl mx-auto space-y-3">
@@ -196,63 +417,6 @@ export const HomePage: React.FC = () => {
       </section>
 
       <div className="section-hairline max-w-6xl mx-auto" />
-
-      {/* 3. FEATURED PRODUCTS SECTION */}
-      {featuredProducts.length > 0 && (
-        <>
-          <section className="py-12 sm:py-16 lg:py-20 px-4 sm:px-6 lg:px-8">
-            <div className="max-w-7xl mx-auto space-y-8 sm:space-y-10">
-              <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
-                <div className="space-y-2 max-w-2xl">
-                  <h2 className="font-display text-3xl sm:text-4xl font-bold tracking-tight text-[var(--text-main)]">
-                    Featured <span className="text-accent">Products</span>
-                  </h2>
-                  <p className="text-sm sm:text-base text-[var(--text-secondary)]">
-                    Discover popular writing essentials selected for quality and performance.
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => navigate('shop', { category: 'all' })}
-                  className="self-start sm:self-auto text-sm font-semibold text-accent dark:text-accent-bright hover:underline inline-flex items-center gap-1.5 whitespace-nowrap"
-                >
-                  <span>Browse Full Catalogue</span>
-                  <ArrowRight className="w-4 h-4" />
-                </button>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5 sm:gap-6">
-                {featuredProducts.map((product) => (
-                  <ProductCard
-                    key={product.id}
-                    product={product}
-                    featuredTimeLeft={
-                      typeof product.featuredUntilMs === 'number' &&
-                      Number.isFinite(product.featuredUntilMs) &&
-                      product.featuredUntilMs > nowMs
-                        ? formatFeaturedRemainingTime(product.featuredUntilMs, nowMs)
-                        : undefined
-                    }
-                  />
-                ))}
-              </div>
-
-              <div className="text-center pt-2">
-                <button
-                  type="button"
-                  onClick={() => navigate('shop', { category: 'all' })}
-                  className="px-7 py-3 rounded-full text-sm font-semibold cta-glow-red inline-flex items-center gap-2 transition-all hover:-translate-y-0.5"
-                >
-                  <span>View All Products</span>
-                  <ArrowRight className="w-4 h-4" />
-                </button>
-              </div>
-            </div>
-          </section>
-
-          <div className="section-hairline max-w-6xl mx-auto" />
-        </>
-      )}
 
       {/* 4. ABOUT AREFIN MART SECTION */}
       <section className="py-12 sm:py-16 lg:py-20 px-4 sm:px-6 lg:px-8">
@@ -347,9 +511,9 @@ export const HomePage: React.FC = () => {
                 <FadeUp
                   key={item.title}
                   delay={idx * 0.06}
-                  className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-6 space-y-3 hover:border-accent/65 transition-colors"
+                  className="group rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-6 space-y-3 hover:border-accent/65 hover:-translate-y-1 hover:shadow-[0_14px_30px_-14px_rgba(var(--accent-rgb),0.24)] transition-all duration-300"
                 >
-                  <div className="w-11 h-11 rounded-xl border border-accent/45 bg-accent/10 flex items-center justify-center text-accent dark:text-accent-bright">
+                  <div className="w-11 h-11 rounded-xl border border-accent/45 bg-accent/10 flex items-center justify-center text-accent dark:text-accent-bright transition-transform duration-300 group-hover:scale-105">
                     <Icon className="w-5 h-5" />
                   </div>
                   <h3 className="font-display text-base font-bold text-[var(--text-main)]">
@@ -385,7 +549,7 @@ export const HomePage: React.FC = () => {
               <FadeUp
                 key={review.id}
                 delay={idx * 0.07}
-                className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-6 flex flex-col justify-between gap-5"
+                className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-6 flex flex-col justify-between gap-5 hover:border-accent/55 hover:-translate-y-1 hover:shadow-[0_14px_30px_-14px_rgba(var(--accent-rgb),0.22)] transition-all duration-300"
               >
                 <div className="space-y-4">
                   <div className="flex items-center justify-between">

@@ -38,11 +38,11 @@ export const CartDrawer: React.FC = () => {
   return (
     <div className="fixed inset-0 z-50 flex justify-end" role="dialog" aria-modal="true" aria-label="Shopping Cart">
       <div
-        className="fixed inset-0 bg-black/70 backdrop-blur-sm"
+        className="animate-backdrop-in fixed inset-0 bg-black/70 backdrop-blur-sm"
         onClick={() => setIsCartDrawerOpen(false)}
       />
 
-      <div className="relative z-10 w-[min(100vw,26rem)] h-[100dvh] bg-white dark:bg-[var(--bg-secondary)] border-l border-accent/40 shadow-2xl flex flex-col">
+      <div className="animate-drawer-right-in relative z-10 w-[min(100vw,26rem)] h-[100dvh] bg-white dark:bg-[var(--bg-secondary)] border-l border-accent/40 shadow-2xl flex flex-col">
         <div className="px-4 sm:px-5 py-3.5 sm:py-4 border-b border-[var(--border-subtle)] flex items-center justify-between">
           <div className="flex items-center gap-2.5">
             <ShoppingBag className="w-5 h-5 text-accent" />
@@ -423,11 +423,11 @@ export const SettingsPanel: React.FC = () => {
   return (
     <div className="fixed inset-0 z-50 flex items-end sm:items-start justify-center sm:justify-end p-0 sm:p-6 sm:pt-20" role="dialog" aria-modal="true" aria-label="Display Settings">
       <div
-        className="fixed inset-0 bg-black/50 backdrop-blur-[2px]"
+        className="animate-backdrop-in fixed inset-0 bg-black/50 backdrop-blur-[2px]"
         onClick={() => setIsSettingsOpen(false)}
       />
 
-      <div className="relative z-10 w-full sm:max-w-sm rounded-t-2xl sm:rounded-2xl border border-accent/45 bg-white dark:bg-[var(--bg-input)] p-4 sm:p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] shadow-2xl space-y-5 max-h-[88dvh] overflow-y-auto">
+      <div className="animate-modal-in relative z-10 w-full sm:max-w-sm rounded-t-2xl sm:rounded-2xl border border-accent/45 bg-white dark:bg-[var(--bg-input)] p-4 sm:p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] shadow-2xl space-y-5 max-h-[88dvh] overflow-y-auto">
         <div className="flex items-center justify-between pb-3 border-b border-[var(--border-subtle)]">
           <h2 className="font-display text-base font-bold text-[var(--text-main)]">
             Display &amp; Accessibility Settings
@@ -592,10 +592,10 @@ export const AuthModal: React.FC = () => {
   return (
     <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4" role="dialog" aria-modal="true" aria-label="Account">
       <div
-        className="fixed inset-0 bg-black/75 backdrop-blur-sm"
+        className="animate-backdrop-in fixed inset-0 bg-black/75 backdrop-blur-sm"
         onClick={() => setIsAuthModalOpen(false)}
       />
-      <div className="relative z-10 w-full sm:max-w-md rounded-t-2xl sm:rounded-2xl border border-accent/45 bg-white dark:bg-[var(--bg-input)] p-4 sm:p-6 pb-[max(1.25rem,env(safe-area-inset-bottom))] shadow-2xl space-y-5 max-h-[90dvh] overflow-y-auto">
+      <div className="animate-modal-in relative z-10 w-full sm:max-w-md rounded-t-2xl sm:rounded-2xl border border-accent/45 bg-white dark:bg-[var(--bg-input)] p-4 sm:p-6 pb-[max(1.25rem,env(safe-area-inset-bottom))] shadow-2xl space-y-5 max-h-[90dvh] overflow-y-auto">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2.5">
             <div className="w-9 h-9 rounded-full bg-accent/15 border border-accent/40 flex items-center justify-center text-accent-bright">
@@ -744,7 +744,8 @@ export const ToastBanner: React.FC = () => {
 
   return (
     <div
-      className="fixed bottom-[max(1rem,env(safe-area-inset-bottom))] left-4 right-4 sm:left-auto sm:right-5 sm:bottom-5 z-50 max-w-sm mx-auto sm:mx-0 px-4 py-3 rounded-xl bg-[var(--bg-secondary)]/95 border border-accent/60 text-[var(--text-main)] shadow-[0_12px_32px_rgba(var(--accent-rgb),0.25)] flex items-center gap-2.5 text-sm backdrop-blur-md"
+      key={toast.id}
+      className="animate-toast-in fixed bottom-[max(1rem,env(safe-area-inset-bottom))] left-4 right-4 sm:left-auto sm:right-5 sm:bottom-5 z-50 max-w-sm mx-auto sm:mx-0 px-4 py-3 rounded-xl bg-[var(--bg-secondary)]/95 border border-accent/60 text-[var(--text-main)] shadow-[0_12px_32px_rgba(var(--accent-rgb),0.25)] flex items-center gap-2.5 text-sm backdrop-blur-md"
       role="status"
       aria-live="polite"
     >

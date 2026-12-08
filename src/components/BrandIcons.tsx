@@ -94,6 +94,8 @@ export const BrandMartLogo: React.FC<{
     <img
       src="/assets/aistudio/Golden_Pen_Nib_and_Cube_Emblem_9335b381.png"
       alt=""
+      decoding="async"
+      fetchPriority="low"
       className="mart-logo-img w-full h-full object-cover object-[50%_46%] scale-[1.22] pointer-events-none select-none"
     />
     <span

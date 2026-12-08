@@ -3,30 +3,139 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React from 'react';
+import React, { lazy, Suspense, useEffect } from 'react';
 import { StoreProvider, useStore } from './context/StoreContext';
 import { BackgroundCurves } from './components/BackgroundCurves';
 import { Header } from './components/Header';
 import { Footer } from './components/Footer';
-import {
-  AuthModal,
-  CartDrawer,
-  SettingsPanel,
-  ToastBanner,
-} from './components/StoreOverlays';
-import { AdminModal } from './components/AdminModal';
+import { ToastBanner } from './components/StoreOverlays';
 import { FloatingChatButton } from './components/FloatingChatButton';
-import { SearchOverlay } from './components/SearchOverlay';
 import { HomePage } from './pages/HomePage';
-import { CataloguePage } from './pages/CataloguePage';
-import { ProductDetailsPage } from './pages/ProductDetailsPage';
-import { CartPage } from './pages/CartPage';
-import { CheckoutPage } from './pages/CheckoutPage';
-import { TrackOrderPage } from './pages/TrackOrderPage';
-import { AboutPage, ContactPage, InfoPage } from './pages/SecondaryPages';
+
+const loadCataloguePage = () =>
+  import('./pages/CataloguePage').then((m) => ({ default: m.CataloguePage }));
+const loadProductDetailsPage = () =>
+  import('./pages/ProductDetailsPage').then((m) => ({ default: m.ProductDetailsPage }));
+
+const CataloguePage = lazy(loadCataloguePage);
+const ProductDetailsPage = lazy(loadProductDetailsPage);
+const CartPage = lazy(() => import('./pages/CartPage').then((m) => ({ default: m.CartPage })));
+const CheckoutPage = lazy(() =>
+  import('./pages/CheckoutPage').then((m) => ({ default: m.CheckoutPage }))
+);
+const TrackOrderPage = lazy(() =>
+  import('./pages/TrackOrderPage').then((m) => ({ default: m.TrackOrderPage }))
+);
+const AboutPage = lazy(() =>
+  import('./pages/SecondaryPages').then((m) => ({ default: m.AboutPage }))
+);
+const ContactPage = lazy(() =>
+  import('./pages/SecondaryPages').then((m) => ({ default: m.ContactPage }))
+);
+const InfoPage = lazy(() =>
+  import('./pages/SecondaryPages').then((m) => ({ default: m.InfoPage }))
+);
+
+const AdminModal = lazy(() =>
+  import('./components/AdminModal').then((m) => ({ default: m.AdminModal }))
+);
+const SearchOverlay = lazy(() =>
+  import('./components/SearchOverlay').then((m) => ({ default: m.SearchOverlay }))
+);
+const CartDrawer = lazy(() =>
+  import('./components/StoreOverlays').then((m) => ({ default: m.CartDrawer }))
+);
+const SettingsPanel = lazy(() =>
+  import('./components/StoreOverlays').then((m) => ({ default: m.SettingsPanel }))
+);
+const AuthModal = lazy(() =>
+  import('./components/StoreOverlays').then((m) => ({ default: m.AuthModal }))
+);
+
+const RouteFallback: React.FC = () => (
+  <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12">
+    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5 animate-pulse">
+      {Array.from({ length: 4 }).map((_, idx) => (
+        <div
+          key={idx}
+          className="product-card-surface rounded-2xl border border-[var(--border-subtle)] overflow-hidden"
+        >
+          <div className="aspect-[4/3] w-full bg-[var(--bg-card-elevated)]" />
+          <div className="p-4 space-y-3">
+            <div className="h-4 w-3/4 rounded bg-[var(--bg-card-elevated)]" />
+            <div className="h-3.5 w-1/2 rounded bg-[var(--bg-card-elevated)]" />
+          </div>
+        </div>
+      ))}
+    </div>
+  </div>
+);
 
 const StorefrontShell: React.FC = () => {
-  const { route } = useStore();
+  const {
+    route,
+    selectedProductSlug,
+    isCartDrawerOpen,
+    isSettingsOpen,
+    isAuthModalOpen,
+    isAdminModalOpen,
+    isSearchOpen,
+    setIsSearchOpen,
+  } = useStore();
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const key = e.key.toLowerCase();
+      if ((e.metaKey || e.ctrlKey) && key === 'k') {
+        e.preventDefault();
+        setIsSearchOpen(!isSearchOpen);
+        return;
+      }
+      if (e.key === '/' && !isSearchOpen) {
+        if (isAdminModalOpen || isAuthModalOpen || isCartDrawerOpen || isSettingsOpen) {
+          return;
+        }
+        const target = e.target as HTMLElement | null;
+        const tag = target?.tagName?.toLowerCase();
+        if (
+          tag === 'input' ||
+          tag === 'textarea' ||
+          tag === 'select' ||
+          target?.isContentEditable
+        ) {
+          return;
+        }
+        e.preventDefault();
+        setIsSearchOpen(true);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [
+    isSearchOpen,
+    setIsSearchOpen,
+    isAdminModalOpen,
+    isAuthModalOpen,
+    isCartDrawerOpen,
+    isSettingsOpen,
+  ]);
+
+  useEffect(() => {
+    const prefetch = () => {
+      void loadCataloguePage();
+      void loadProductDetailsPage();
+    };
+    const w = window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+    if (typeof w.requestIdleCallback === 'function') {
+      const idleId = w.requestIdleCallback(prefetch, { timeout: 1800 });
+      return () => w.cancelIdleCallback?.(idleId);
+    }
+    const timer = window.setTimeout(prefetch, 1000);
+    return () => window.clearTimeout(timer);
+  }, []);
 
   const renderPage = () => {
     switch (route) {
@@ -52,18 +161,30 @@ const StorefrontShell: React.FC = () => {
     }
   };
 
+  const pageTransitionKey = route === 'product' ? `product-${selectedProductSlug}` : route;
+
   return (
     <div className="min-h-screen flex flex-col bg-[var(--bg-main)] text-[var(--text-main)] relative overflow-x-clip transition-colors duration-200">
       <BackgroundCurves />
       <Header />
-      <main className="flex-1 relative z-10">{renderPage()}</main>
+      <main className="flex-1 relative z-10">
+        <div key={pageTransitionKey} className="animate-page-enter">
+          {route === 'home' ? (
+            <HomePage />
+          ) : (
+            <Suspense fallback={<RouteFallback />}>{renderPage()}</Suspense>
+          )}
+        </div>
+      </main>
       <Footer />
       <FloatingChatButton />
-      <CartDrawer />
-      <SettingsPanel />
-      <AuthModal />
-      <AdminModal />
-      <SearchOverlay />
+      <Suspense fallback={null}>
+        {isCartDrawerOpen && <CartDrawer />}
+        {isSettingsOpen && <SettingsPanel />}
+        {isAuthModalOpen && <AuthModal />}
+        {isAdminModalOpen && <AdminModal />}
+        {isSearchOpen && <SearchOverlay />}
+      </Suspense>
       <ToastBanner />
     </div>
   );

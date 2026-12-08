@@ -14,9 +14,14 @@ import { SafeImage } from './SafeImage';
 interface ProductCardProps {
   product: Product;
   featuredTimeLeft?: string;
+  priority?: boolean;
 }
 
-export const ProductCard: React.FC<ProductCardProps> = ({ product, featuredTimeLeft }) => {
+const ProductCardInner: React.FC<ProductCardProps> = ({
+  product,
+  featuredTimeLeft,
+  priority = false,
+}) => {
   const { navigate, addToCart, toggleWishlist, isWishlisted } = useStore();
   const otherItem = isOtherProduct(product);
   const [selectedColorId, setSelectedColorId] = useState(
@@ -80,7 +85,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product, featuredTimeL
 
   return (
     <article
-      className="group product-card-surface rounded-2xl border border-[var(--border-subtle)] hover:border-accent/70 overflow-hidden flex flex-col transition-all duration-200 hover:-translate-y-0.5 hover:shadow-[0_18px_36px_-14px_rgba(var(--accent-rgb),0.28)]"
+      className="group product-card-surface rounded-2xl border border-[var(--border-subtle)] hover:border-accent/70 overflow-hidden flex flex-col hover:-translate-y-1 hover:shadow-[0_18px_38px_-14px_rgba(var(--accent-rgb),0.28)]"
     >
       {/* Image Zone (4:3 uniform studio aspect ratio) */}
       <div
@@ -91,7 +96,8 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product, featuredTimeL
           src={displayImage}
           alt={product.name}
           fallbackLabel={product.name}
-          className={`w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.04] ${
+          priority={priority}
+          className={`w-full h-full object-cover transition-transform duration-500 ease-[cubic-bezier(0.16,1,0.3,1)] group-hover:scale-[1.06] ${
             !effectiveInStock ? 'opacity-65' : ''
           }`}
         />
@@ -104,13 +110,13 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product, featuredTimeL
             toggleWishlist(product.id);
           }}
           aria-label={wishlisted ? `Remove ${product.name} from wishlist` : `Save ${product.name} to wishlist`}
-          className={`absolute top-2.5 right-2.5 sm:top-3 sm:right-3 w-10 h-10 sm:w-9 sm:h-9 rounded-full backdrop-blur-md border flex items-center justify-center transition-colors ${
+          className={`absolute top-2.5 right-2.5 sm:top-3 sm:right-3 w-10 h-10 sm:w-9 sm:h-9 rounded-full backdrop-blur-md border flex items-center justify-center transition-all duration-200 hover:scale-105 active:scale-90 ${
             wishlisted
-              ? 'bg-accent border-accent-bright text-[var(--accent-cta-text)]'
+              ? 'bg-accent border-accent-bright text-[var(--accent-cta-text)] shadow-[0_0_12px_rgba(var(--accent-rgb),0.5)]'
               : 'bg-black/55 border-white/15 text-white/85 hover:border-accent hover:text-accent-bright'
           }`}
         >
-          <Heart className={`w-4 h-4 ${wishlisted ? 'fill-current' : ''}`} />
+          <Heart className={`w-4 h-4 transition-transform duration-200 ${wishlisted ? 'fill-current scale-110' : ''}`} />
         </button>
 
         {/* Quiet Single-Line Discount / Stock Label */}
@@ -339,7 +345,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product, featuredTimeL
                   navigate('product', { productSlug: product.slug });
                 }}
                 aria-label={`View ${product.name} information and specifications`}
-                className="min-h-[44px] sm:min-h-[40px] px-3 sm:px-2.5 py-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-secondary)] text-xs font-semibold text-[var(--text-main)] hover:border-accent hover:text-accent dark:hover:text-accent-bright hover:bg-accent/10 inline-flex items-center gap-1 transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                className="min-h-[44px] sm:min-h-[40px] px-3 sm:px-2.5 py-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-secondary)] text-xs font-semibold text-[var(--text-main)] hover:border-accent hover:text-accent dark:hover:text-accent-bright hover:bg-accent/10 inline-flex items-center gap-1 transition-all duration-200 active:scale-95 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
               >
                 <Eye className="w-3.5 h-3.5 shrink-0" />
                 <span>View</span>
@@ -357,11 +363,11 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product, featuredTimeL
                     : `Add ${product.name} to cart`
                 }
                 title={!canQuickAdd ? 'Out of Stock' : 'Add to Cart'}
-                className={`min-h-[44px] sm:min-h-[40px] min-w-[84px] px-3.5 sm:px-4 py-2 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-all whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
+                className={`min-h-[44px] sm:min-h-[40px] min-w-[84px] px-3.5 sm:px-4 py-2 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-all duration-200 active:scale-95 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
                   !canQuickAdd
                     ? 'bg-black/10 dark:bg-white/10 text-[var(--text-muted)] border border-[var(--border-subtle)] cursor-not-allowed'
                     : justAdded
-                    ? 'bg-emerald-600 text-white'
+                    ? 'bg-emerald-600 text-white scale-[1.03]'
                     : 'text-white cta-glow-red'
                 }`}
               >
@@ -386,13 +392,17 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product, featuredTimeL
         </div>
       </div>
 
-      <ImageLightboxModal
-        isOpen={isLightboxOpen}
-        slides={lightboxSlides}
-        initialIndex={activeSlideIndex}
-        title={product.name}
-        onClose={() => setIsLightboxOpen(false)}
-      />
+      {isLightboxOpen && (
+        <ImageLightboxModal
+          isOpen={isLightboxOpen}
+          slides={lightboxSlides}
+          initialIndex={activeSlideIndex}
+          title={product.name}
+          onClose={() => setIsLightboxOpen(false)}
+        />
+      )}
     </article>
   );
 };
+
+export const ProductCard = React.memo(ProductCardInner);

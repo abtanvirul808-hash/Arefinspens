@@ -224,6 +224,7 @@ const STORAGE_KEYS = {
   catalogDraftAt: 'arefin_pen_catalog_draft_at_v1',
   userPhones: 'arefin_pen_user_phones_v1',
   chatWidget: 'arefin_pen_chat_widget_v1',
+  cloudProductsCache: 'arefin_pen_cloud_products_cache_v1',
 };
 
 const ADMIN_ACCOUNT = {
@@ -502,6 +503,30 @@ function readStorage<T>(key: string, fallback: T): T {
   }
 }
 
+function readCachedCloudProducts(): Product[] | null {
+  const cached = readStorage<Product[] | null>(STORAGE_KEYS.cloudProductsCache, null);
+  if (!Array.isArray(cached) || cached.length === 0) return null;
+  const valid = cached.filter(
+    (item) => item && typeof item.id === 'string' && typeof item.name === 'string'
+  );
+  return valid.length > 0 ? valid : null;
+}
+
+function writeCachedCloudProducts(list: Product[]): void {
+  try {
+    if (list.length === 0) {
+      localStorage.removeItem(STORAGE_KEYS.cloudProductsCache);
+      return;
+    }
+    const serialized = JSON.stringify(list);
+    if (serialized.length <= 1_800_000) {
+      localStorage.setItem(STORAGE_KEYS.cloudProductsCache, serialized);
+    }
+  } catch {
+    // Ignore quota errors cleanly; Firestore persistentLocalCache also caches full records
+  }
+}
+
 export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [route, setRoute] = useState<PageRoute>('home');
   const [selectedCategory, setSelectedCategory] = useState<CategoryId>('all-pens');
@@ -542,6 +567,9 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const [authLoading, setAuthLoading] = useState<boolean>(true);
   const [cloudAdminAllowed, setCloudAdminAllowed] = useState<boolean>(false);
 
+  const [cachedCloudProducts, setCachedCloudProducts] = useState<Product[] | null>(() =>
+    readCachedCloudProducts()
+  );
   const [cloudProducts, setCloudProducts] = useState<Product[] | null>(null);
   const [cloudRatings, setCloudRatings] = useState<ProductRating[]>([]);
   const [catalogSeeded, setCatalogSeeded] = useState<boolean>(false);
@@ -616,31 +644,8 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     return () => unsub();
   }, []);
 
-  // Subscribe to public Firestore meta & products catalog
+  // Subscribe to public Firestore products, ratings & chat launcher immediately
   useEffect(() => {
-    const unsubMeta = onSnapshot(
-      doc(db, 'meta', 'catalogMeta'),
-      (snap) => {
-        setCatalogSeeded(Boolean(snap.data()?.seeded));
-      },
-      () => {
-        // Ignore meta listener errors cleanly
-      }
-    );
-
-    const unsubCounter = onSnapshot(
-      doc(db, 'meta', 'orderCounter'),
-      (snap) => {
-        const val = snap.data()?.lastOrderNumber;
-        if (typeof val === 'number' && Number.isFinite(val)) {
-          setCloudLastOrderNumber(val);
-        }
-      },
-      () => {
-        // Ignore offline/counter read issues cleanly
-      }
-    );
-
     const unsubProducts = onSnapshot(
       collection(db, 'products'),
       (snapshot) => {
@@ -681,6 +686,8 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           return (b.createdAtMs ?? 0) - (a.createdAtMs ?? 0);
         });
         setCloudProducts(list);
+        setCachedCloudProducts(list.length > 0 ? list : null);
+        writeCachedCloudProducts(list);
       },
       (error) => {
         try {
@@ -738,13 +745,44 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     );
 
     return () => {
-      unsubMeta();
-      unsubCounter();
       unsubProducts();
       unsubRatings();
       unsubChatWidget();
     };
   }, []);
+
+  // Defer admin/checkout-only Firestore meta listeners until needed
+  useEffect(() => {
+    if (!isAdmin && !isFirebaseAdmin && route !== 'checkout') return;
+
+    const unsubMeta = onSnapshot(
+      doc(db, 'meta', 'catalogMeta'),
+      (snap) => {
+        setCatalogSeeded(Boolean(snap.data()?.seeded));
+      },
+      () => {
+        // Ignore meta listener errors cleanly
+      }
+    );
+
+    const unsubCounter = onSnapshot(
+      doc(db, 'meta', 'orderCounter'),
+      (snap) => {
+        const val = snap.data()?.lastOrderNumber;
+        if (typeof val === 'number' && Number.isFinite(val)) {
+          setCloudLastOrderNumber(val);
+        }
+      },
+      () => {
+        // Ignore offline/counter read issues cleanly
+      }
+    );
+
+    return () => {
+      unsubMeta();
+      unsubCounter();
+    };
+  }, [isAdmin, isFirebaseAdmin, route]);
 
   // Subscribe to signed-in customer's own private orders (by uid and email)
   useEffect(() => {
@@ -950,26 +988,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }
   }, [catalogDraftAt]);
 
-  // Fetch fallback /data/products.json (used when cloud catalog is not yet populated)
-  useEffect(() => {
-    let active = true;
-    const loadLiveCatalog = async () => {
-      try {
-        const res = await fetch(`/data/products.json?v=${Date.now()}`, { cache: 'no-store' });
-        if (!res.ok) return;
-        const data = (await res.json()) as { updatedAt?: string; products?: Product[] };
-        if (!active || !Array.isArray(data?.products)) return;
-        const liveUpdatedAt = typeof data.updatedAt === 'string' ? data.updatedAt : '';
-        setLiveCatalog({ updatedAt: liveUpdatedAt, products: data.products });
-      } catch {
-        // Offline or fallback uses bundled PRODUCTS
-      }
-    };
-    void loadLiveCatalog();
-    return () => {
-      active = false;
-    };
-  }, []);
+  // No eager /data/products.json network round-trip on mount; use manual syncWithLiveCatalog if needed
 
   useEffect(() => {
     try {
@@ -1346,9 +1365,12 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     [cart]
   );
 
+  const effectiveCloudProducts = cloudProducts ?? cachedCloudProducts;
   // Guard against an empty Firestore collection when catalogMeta.seeded is true
   // so storefront products never disappear.
-  const isCloudCatalogActive = Boolean(cloudProducts !== null && cloudProducts.length > 0);
+  const isCloudCatalogActive = Boolean(
+    effectiveCloudProducts !== null && effectiveCloudProducts.length > 0
+  );
 
   const ratingsStatsByProduct = useMemo(() => {
     const map = new Map<string, { sum: number; count: number }>();
@@ -1362,8 +1384,8 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
   const products = useMemo(() => {
     const rawList: Product[] = (() => {
-      if (isCloudCatalogActive && cloudProducts !== null) {
-        return cloudProducts;
+      if (isCloudCatalogActive && effectiveCloudProducts !== null) {
+        return effectiveCloudProducts;
       }
 
       const baseProducts = liveCatalog?.products?.length ? liveCatalog.products : PRODUCTS;
@@ -1400,7 +1422,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     });
   }, [
     isCloudCatalogActive,
-    cloudProducts,
+    effectiveCloudProducts,
     liveCatalog,
     customProducts,
     deletedProductIds,
@@ -2900,7 +2922,9 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         isSettingsOpen,
         setIsSettingsOpen,
         products,
-        isCatalogLoading: cloudProducts === null,
+        isCatalogLoading:
+          cloudProducts === null &&
+          (cachedCloudProducts === null || cachedCloudProducts.length === 0),
         isCloudSynced: isCloudCatalogActive,
         hasUnpublishedProductChanges,
         exportLiveProductsJson,

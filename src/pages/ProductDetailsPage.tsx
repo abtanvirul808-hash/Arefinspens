@@ -245,15 +245,16 @@ export const ProductDetailsPage: React.FC = () => {
             <button
               type="button"
               onClick={() => setIsLightboxOpen(true)}
-              className={`w-full h-full block cursor-zoom-in transition-all duration-200 ${
-                imageFading ? 'opacity-40 scale-[0.985]' : 'opacity-100 scale-100'
+              className={`w-full h-full block cursor-zoom-in transition-all duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] ${
+                imageFading ? 'opacity-35 scale-[0.985]' : 'opacity-100 scale-100'
               }`}
               aria-label={`View ${product.name} (${activeColor.name}) full screen`}
             >
               <SafeImage
                 src={activeImage}
                 alt={`${product.name} — ${activeColor.name}`}
-                className="w-full h-full object-cover"
+                priority
+                className="w-full h-full object-cover transition-transform duration-500 ease-[cubic-bezier(0.16,1,0.3,1)] group-hover:scale-[1.03]"
               />
             </button>
             <button
@@ -447,7 +448,7 @@ export const ProductDetailsPage: React.FC = () => {
                           : `Select colour ${color.name} (${colorCount} available)`
                       }
                       aria-pressed={selected}
-                      className={`group relative w-11 h-11 sm:w-10 sm:h-10 rounded-full overflow-hidden flex items-center justify-center transition-all duration-150 ${
+                      className={`group relative w-11 h-11 sm:w-10 sm:h-10 rounded-full overflow-hidden flex items-center justify-center transition-all duration-200 active:scale-95 ${
                         selected
                           ? 'ring-2 ring-accent ring-offset-2 ring-offset-[var(--bg-card)] scale-110 shadow-[0_0_16px_rgba(var(--accent-rgb),0.45)]'
                           : 'ring-1 ring-black/20 dark:ring-white/25 hover:scale-105'

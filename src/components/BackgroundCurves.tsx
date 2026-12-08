@@ -6,26 +6,28 @@ export const BackgroundCurves: React.FC = () => {
       className="pointer-events-none fixed inset-0 overflow-hidden z-0"
       aria-hidden="true"
     >
-      {/* Subtle radial ambient pools at outer edges */}
+      {/* Subtle radial ambient pools at outer edges (pure gradients for fast GPU compositing) */}
       <div
-        className="absolute -top-40 -left-32 w-[560px] h-[560px] rounded-full opacity-35 dark:opacity-55 blur-3xl"
+        className="animate-curve-drift absolute -top-40 -left-32 w-[560px] h-[560px] rounded-full opacity-35 dark:opacity-55"
         style={{
           background:
-            'radial-gradient(circle, rgba(var(--accent-rgb), 0.22) 0%, rgba(var(--accent-deep-rgb), 0.08) 50%, transparent 72%)',
+            'radial-gradient(circle, rgba(var(--accent-rgb), 0.22) 0%, rgba(var(--accent-deep-rgb), 0.08) 48%, transparent 72%)',
         }}
       />
       <div
-        className="absolute top-[22%] -right-40 w-[520px] h-[520px] rounded-full opacity-25 dark:opacity-45 blur-3xl"
+        className="animate-curve-drift absolute top-[22%] -right-40 w-[520px] h-[520px] rounded-full opacity-25 dark:opacity-45"
         style={{
+          animationDelay: '-4s',
           background:
-            'radial-gradient(circle, rgba(var(--accent-rgb), 0.18) 0%, rgba(var(--accent-deep-rgb), 0.06) 52%, transparent 75%)',
+            'radial-gradient(circle, rgba(var(--accent-rgb), 0.18) 0%, rgba(var(--accent-deep-rgb), 0.06) 50%, transparent 74%)',
         }}
       />
       <div
-        className="absolute bottom-[-180px] left-[25%] w-[680px] h-[420px] rounded-full opacity-20 dark:opacity-40 blur-3xl"
+        className="animate-curve-drift absolute bottom-[-180px] left-[25%] w-[680px] h-[420px] rounded-full opacity-20 dark:opacity-40"
         style={{
+          animationDelay: '-8s',
           background:
-            'radial-gradient(circle, rgba(var(--accent-rgb), 0.16) 0%, rgba(var(--accent-deep-rgb), 0.05) 55%, transparent 75%)',
+            'radial-gradient(circle, rgba(var(--accent-rgb), 0.16) 0%, rgba(var(--accent-deep-rgb), 0.05) 52%, transparent 74%)',
         }}
       />
 
@@ -52,13 +54,6 @@ export const BackgroundCurves: React.FC = () => {
             <stop offset="50%" style={{ stopColor: 'var(--accent-primary)' }} stopOpacity="0.8" />
             <stop offset="100%" style={{ stopColor: 'var(--accent-bright)' }} stopOpacity="0.55" />
           </linearGradient>
-          <filter id="softAccentGlow" x="-10%" y="-10%" width="120%" height="120%">
-            <feGaussianBlur stdDeviation="2.5" result="blur" />
-            <feMerge>
-              <feMergeNode in="blur" />
-              <feMergeNode in="SourceGraphic" />
-            </feMerge>
-          </filter>
         </defs>
 
         {/* Top-left sweeping arc */}
@@ -66,7 +61,6 @@ export const BackgroundCurves: React.FC = () => {
           d="M-60 280 C 160 120, 420 90, 760 88"
           stroke="url(#accentTrailLeft)"
           strokeWidth="1.6"
-          filter="url(#softAccentGlow)"
         />
         <path
           d="M-40 330 C 130 220, 260 165, 480 128"
@@ -80,7 +74,6 @@ export const BackgroundCurves: React.FC = () => {
           d="M1500 185 C 1220 265, 1110 460, 960 760"
           stroke="url(#accentTrailRight)"
           strokeWidth="1.7"
-          filter="url(#softAccentGlow)"
         />
         <path
           d="M1480 260 C 1260 360, 1180 540, 1080 860"
