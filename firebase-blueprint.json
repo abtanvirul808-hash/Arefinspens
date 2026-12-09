@@ -226,6 +226,8 @@
         "phone": { "type": "string", "maxLength": 20 },
         "studentClass": { "type": "string", "enum": ["5", "6", "7", "8"] },
         "authProvider": { "type": "string", "enum": ["password", "google"] },
+        "emailOtpVerified": { "type": "boolean" },
+        "emailOtpVerifiedAt": { "type": "string", "format": "date-time" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -254,17 +256,16 @@
     },
     "UserMfaConfig": {
       "title": "UserMfaConfig",
-      "description": "Strictly owner-only Two-Factor Authentication (TOTP authenticator + SHA-256 hashed backup recovery codes) document.",
+      "description": "Strictly owner-only Email Two-Factor Authentication setting requiring a 6-digit code sent to the customer's Gmail on new sign-ins.",
       "type": "object",
       "properties": {
         "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "enabled": { "type": "boolean" },
-        "totpSecret": { "type": "string", "minLength": 16, "maxLength": 64, "pattern": "^[A-Z2-7]+$" },
-        "backupCodeHashes": { "type": "array" },
+        "method": { "type": "string", "enum": ["email"] },
         "enabledAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["uid", "enabled", "totpSecret", "backupCodeHashes", "enabledAt", "updatedAt"]
+      "required": ["uid", "enabled", "method", "enabledAt", "updatedAt"]
     }
   },
   "firestore": {

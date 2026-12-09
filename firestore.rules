@@ -37,10 +37,7 @@ service cloud.firestore {
     }
 
     function isAdmin() {
-      return isVerified() && (
-        request.auth.token.email.lower() == 'a.b.tanvirul808@gmail.com' ||
-        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
-      );
+      return false;
     }
 
     function isValidUsernameId(u) {
@@ -52,7 +49,7 @@ service cloud.firestore {
         'uid', 'firstName', 'lastName', 'fullName', 'email', 'authProvider', 'createdAt', 'updatedAt'
       ]) &&
       data.keys().hasOnly([
-        'uid', 'firstName', 'lastName', 'fullName', 'username', 'email', 'phone', 'studentClass', 'authProvider', 'createdAt', 'updatedAt'
+        'uid', 'firstName', 'lastName', 'fullName', 'username', 'email', 'phone', 'studentClass', 'authProvider', 'emailOtpVerified', 'emailOtpVerifiedAt', 'createdAt', 'updatedAt'
       ]) &&
       isValidId(data.uid) &&
       data.firstName is string && data.firstName.size() >= 1 && data.firstName.size() <= 60 &&
@@ -63,6 +60,8 @@ service cloud.firestore {
       (!('phone' in data) || (data.phone is string && data.phone.size() <= 20)) &&
       (!('studentClass' in data) || (data.studentClass is string && data.studentClass in ['5', '6', '7', '8'])) &&
       data.authProvider in ['password', 'google'] &&
+      (!('emailOtpVerified' in data) || data.emailOtpVerified is bool) &&
+      (!('emailOtpVerifiedAt' in data) || data.emailOtpVerifiedAt is timestamp) &&
       data.createdAt is timestamp &&
       data.updatedAt is timestamp;
     }
@@ -78,16 +77,14 @@ service cloud.firestore {
 
     function isValidUserMfa(data) {
       return data.keys().hasAll([
-        'uid', 'enabled', 'totpSecret', 'backupCodeHashes', 'enabledAt', 'updatedAt'
+        'uid', 'enabled', 'method', 'enabledAt', 'updatedAt'
       ]) &&
       data.keys().hasOnly([
-        'uid', 'enabled', 'totpSecret', 'backupCodeHashes', 'enabledAt', 'updatedAt'
+        'uid', 'enabled', 'method', 'enabledAt', 'updatedAt'
       ]) &&
       isValidId(data.uid) &&
       data.enabled is bool &&
-      data.totpSecret is string && data.totpSecret.size() >= 16 && data.totpSecret.size() <= 64 && data.totpSecret.matches('^[A-Z2-7]+$') &&
-      data.backupCodeHashes is list && data.backupCodeHashes.size() <= 8 &&
-      (data.backupCodeHashes.size() == 0 || (data.backupCodeHashes[0] is string && data.backupCodeHashes[0].size() == 64)) &&
+      data.method == 'email' &&
       data.enabledAt is timestamp &&
       data.updatedAt is timestamp;
     }
@@ -383,7 +380,7 @@ service cloud.firestore {
       allow delete: if isValidUsernameId(usernameId) && isAdmin();
     }
 
-    // Owner-only 2FA (TOTP secret + hashed backup codes; never readable by other users or listable)
+    // Owner-only Email 2FA preference (never readable by other users or listable)
     match /userMfa/{uid} {
       allow get: if isValidId(uid) && isCustomer() && request.auth.uid == uid;
       allow list: if false;
@@ -544,11 +541,9 @@ service cloud.firestore {
       allow delete: if false;
     }
 
-    // Admin UID allowlist (read-only by owner)
+    // Legacy admin allowlist disabled (all existing admin grants revoked)
     match /admins/{uid} {
-      allow get: if isValidId(uid) && isSignedIn() && request.auth.uid == uid;
-      allow list: if false;
-      allow create, update, delete: if false;
+      allow read, write: if false;
     }
   }
 }

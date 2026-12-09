@@ -113,6 +113,7 @@ export const SearchOverlay: React.FC = () => {
   // Global keyboard shortcuts: Cmd/Ctrl + K or '/' to open
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (typeof e.key !== 'string') return;
       const key = e.key.toLowerCase();
       if ((e.metaKey || e.ctrlKey) && key === 'k') {
         e.preventDefault();

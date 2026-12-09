@@ -2,7 +2,6 @@ import React, { createContext, useContext, useEffect, useMemo, useRef, useState 
 import {
   createUserWithEmailAndPassword,
   onAuthStateChanged,
-  sendEmailVerification,
   signInWithEmailAndPassword,
   signInWithPopup,
   signOut,
@@ -63,13 +62,6 @@ import {
   sanitizeChatWidgetConfig,
 } from '../utils/chatWidget';
 import { applyDynamicFavicon } from '../utils/themeFavicon';
-import {
-  buildOtpAuthUri,
-  generateBackupCodes,
-  generateBase32Secret,
-  hashBackupCode,
-  verifyTotpCode,
-} from '../utils/totp';
 
 interface ToastState {
   id: number;
@@ -114,20 +106,17 @@ export interface AuthActionResult {
   ok: boolean;
   error?: string;
   conflictType?: 'username' | 'email' | 'both' | 'operation-not-allowed';
-  requires2fa?: boolean;
+  requiresEmailCode?: boolean;
+  emailSent?: boolean;
+  code?: string;
+  cooldownSeconds?: number;
+  retryAfterSec?: number;
 }
 
-export interface PendingMfaChallenge {
+export interface PendingEmailVerification {
   uid: string;
   email: string;
-  totpSecret: string;
-  backupCodeHashes: string[];
-}
-
-export interface MfaEnrollmentDraft {
-  secret: string;
-  otpAuthUri: string;
-  backupCodes: string[];
+  reason: 'verify-email' | 'login-2fa';
 }
 
 interface StoreContextValue {
@@ -224,7 +213,7 @@ interface StoreContextValue {
   ) => Promise<AuthActionResult>;
   registerCustomerWithEmail: (
     input: RegisterCustomerInput,
-    options?: { keepModalOpenFor2fa?: boolean }
+    options?: { enableEmail2fa?: boolean }
   ) => Promise<AuthActionResult>;
   loginCustomerWithCredentials: (
     identifier: string,
@@ -233,24 +222,36 @@ interface StoreContextValue {
   checkUsernameAvailability: (
     username: string
   ) => Promise<{ available: boolean; normalized: string }>;
-  loginCustomerWithGoogle: (phone?: string) => Promise<AuthActionResult>;
+  loginCustomerWithGoogle: (
+    phone?: string,
+    options?: { isSignUp?: boolean; adminCode?: string }
+  ) => Promise<AuthActionResult>;
+  updateCustomerProfile: (input: {
+    firstName: string;
+    lastName: string;
+    studentClass: StudentClassLevel;
+  }) => Promise<AuthActionResult>;
   logoutDemoUser: () => Promise<void>;
   is2faEnabled: boolean;
-  mfaBackupCodesRemaining: number;
-  pendingMfaChallenge: PendingMfaChallenge | null;
-  prepare2faSetup: () => MfaEnrollmentDraft | null;
-  enable2fa: (
-    secret: string,
-    code: string,
-    backupCodes: string[]
-  ) => Promise<AuthActionResult>;
-  disable2fa: (code: string) => Promise<AuthActionResult>;
-  verify2faChallenge: (code: string) => Promise<AuthActionResult>;
-  cancel2faChallenge: () => Promise<void>;
+  isEmailOtpVerified: boolean;
+  pendingEmailVerification: PendingEmailVerification | null;
+  emailOtpCooldownUntilMs: number;
+  emailOtpServiceConfigured: boolean | null;
+  sendEmailVerificationCode: () => Promise<AuthActionResult>;
+  verifyEmailCode: (code: string) => Promise<AuthActionResult>;
+  enableEmail2fa: () => Promise<AuthActionResult>;
+  disableEmail2fa: (code: string) => Promise<AuthActionResult>;
+  skipUnavailableEmail2fa: () => void;
+  cancelEmailVerification: () => Promise<void>;
 
   isAdmin: boolean;
   isFirebaseAdmin: boolean;
   adminEmail: string | null;
+  adminCodeStatus: { configured: boolean; source: 'env' | 'claimed' | 'none' };
+  setupSignupAdminCode: (code: string) => Promise<AuthActionResult>;
+  claimAdminAccessWithCode: (code: string) => Promise<AuthActionResult>;
+  pendingGoogleAdminPrompt: boolean;
+  completeGoogleAdminPrompt: (choice: 'customer' | 'admin') => void;
   isAdminModalOpen: boolean;
   setIsAdminModalOpen: (open: boolean) => void;
   loginAdmin: (email: string, password: string) => { ok: boolean; error?: string };
@@ -286,11 +287,6 @@ const STORAGE_KEYS = {
   userPhones: 'arefin_pen_user_phones_v1',
   chatWidget: 'arefin_pen_chat_widget_v1',
   cloudProductsCache: 'arefin_pen_cloud_products_cache_v1',
-};
-
-const ADMIN_ACCOUNT = {
-  email: 'a.b.tanvirul808@gmail.com',
-  password: 'Arefin@808#',
 };
 
 const STAGE_LABELS = [
@@ -637,12 +633,11 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     phone?: string;
     studentClass?: StudentClassLevel;
     authProvider: 'password' | 'google';
+    emailOtpVerified?: boolean;
   } | null>(null);
   const [cloudMfaConfig, setCloudMfaConfig] = useState<{
     uid: string;
     enabled: boolean;
-    totpSecret: string;
-    backupCodeHashes: string[];
   } | null>(null);
   const [mfaVerifiedUid, setMfaVerifiedUid] = useState<string | null>(() => {
     try {
@@ -651,7 +646,9 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       return null;
     }
   });
-  const [pendingMfaChallenge, setPendingMfaChallenge] = useState<PendingMfaChallenge | null>(null);
+  const [pendingEmailVerification, setPendingEmailVerification] =
+    useState<PendingEmailVerification | null>(null);
+  const [emailOtpCooldownUntilMs, setEmailOtpCooldownUntilMs] = useState<number>(0);
 
   const persistMfaVerifiedUid = (uid: string | null) => {
     setMfaVerifiedUid(uid);
@@ -685,25 +682,30 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
   const autoSeedingRef = useRef<boolean>(false);
   const backfilledOrderCountIdsRef = useRef<Set<string>>(new Set());
+  const googleAuthInProgressRef = useRef<boolean>(false);
 
-  const [isLocalAdmin, setIsLocalAdmin] = useState<boolean>(() => {
-    const stored = readStorage<{ verified?: boolean } | boolean>(
-      'arefin_pen_admin_session_v2',
-      false
-    );
-    if (typeof stored === 'boolean') return stored;
-    return typeof stored === 'object' && stored !== null ? Boolean(stored.verified) : false;
-  });
+  const [isLocalAdmin, setIsLocalAdmin] = useState<boolean>(false);
+  const [isServerAdmin, setIsServerAdmin] = useState<boolean>(false);
+  const [pendingGoogleAdminPrompt, setPendingGoogleAdminPrompt] = useState<boolean>(false);
+  const [emailOtpServiceConfigured, setEmailOtpServiceConfigured] = useState<boolean | null>(null);
+  const [adminCodeStatus, setAdminCodeStatus] = useState<{
+    configured: boolean;
+    source: 'env' | 'claimed' | 'none';
+  }>({ configured: false, source: 'none' });
 
   const isFirebaseAdmin = Boolean(
     firebaseUser &&
       firebaseUser.emailVerified &&
-      !pendingMfaChallenge &&
+      !pendingEmailVerification &&
       (isAuthorizedAdminEmail(firebaseUser.email) || cloudAdminAllowed)
   );
-  const isAdmin = isLocalAdmin || isFirebaseAdmin;
+  const isAdmin =
+    !pendingEmailVerification && (isLocalAdmin || isFirebaseAdmin || isServerAdmin);
   const isCustomerSignedIn = Boolean(
-    firebaseUser && !firebaseUser.isAnonymous && firebaseUser.email && !pendingMfaChallenge
+    firebaseUser &&
+      !firebaseUser.isAnonymous &&
+      firebaseUser.email &&
+      !pendingEmailVerification
   );
   const is2faEnabled = Boolean(
     cloudMfaConfig &&
@@ -711,10 +713,13 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       cloudMfaConfig.uid === firebaseUser.uid &&
       cloudMfaConfig.enabled
   );
-  const mfaBackupCodesRemaining =
-    cloudMfaConfig && firebaseUser && cloudMfaConfig.uid === firebaseUser.uid
-      ? cloudMfaConfig.backupCodeHashes.length
-      : 0;
+  const isEmailOtpVerified = Boolean(
+    firebaseUser &&
+      (firebaseUser.emailVerified ||
+        (cloudUserProfile &&
+          cloudUserProfile.uid === firebaseUser.uid &&
+          cloudUserProfile.emailOtpVerified === true))
+  );
 
   const demoUser: DemoUser | null = useMemo(() => {
     if (!isCustomerSignedIn || !firebaseUser) return null;
@@ -734,8 +739,10 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       phone: profile?.phone || savedPhonesByUid[firebaseUser.uid] || '',
       studentClass: profile?.studentClass,
       authProvider: profile?.authProvider,
+      emailOtpVerified: Boolean(firebaseUser.emailVerified || profile?.emailOtpVerified),
+      role: isAdmin ? 'admin' : 'customer',
     };
-  }, [isCustomerSignedIn, firebaseUser, cloudUserProfile, savedPhonesByUid]);
+  }, [isCustomerSignedIn, firebaseUser, cloudUserProfile, savedPhonesByUid, isAdmin]);
 
   const [isCartDrawerOpen, setIsCartDrawerOpen] = useState(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
@@ -744,19 +751,104 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const [isSearchOpen, setIsSearchOpen] = useState(false);
   const [toast, setToast] = useState<ToastState | null>(null);
 
+  const refreshAdminCodeStatus = async () => {
+    try {
+      const resp = await fetch('/api/auth/admin-code-status');
+      if (!resp.ok) return;
+      const data = (await resp.json().catch(() => ({}))) as {
+        configured?: boolean;
+        source?: 'env' | 'claimed' | 'none';
+      };
+      setAdminCodeStatus({
+        configured: Boolean(data.configured),
+        source: data.source === 'env' || data.source === 'claimed' ? data.source : 'none',
+      });
+    } catch {
+      // Ignore transient network errors
+    }
+  };
+
+  const refreshEmailOtpServiceStatus = async (): Promise<boolean> => {
+    try {
+      const resp = await fetch('/api/auth/email-otp-status');
+      const contentType = resp.headers.get('content-type') || '';
+      if (!resp.ok || !contentType.includes('application/json')) {
+        setEmailOtpServiceConfigured(false);
+        return false;
+      }
+      const data = (await resp.json().catch(() => ({}))) as { configured?: boolean };
+      const ready = Boolean(data.configured);
+      setEmailOtpServiceConfigured(ready);
+      return ready;
+    } catch {
+      setEmailOtpServiceConfigured(false);
+      return false;
+    }
+  };
+
+  useEffect(() => {
+    void refreshEmailOtpServiceStatus();
+  }, []);
+
+  const syncServerAdminSession = async (user: User | null) => {
+    if (!user || user.isAnonymous || !user.email) {
+      setIsServerAdmin(false);
+      return;
+    }
+    try {
+      const idToken = await user.getIdToken();
+      const resp = await fetch('/api/auth/admin-session', {
+        headers: { Authorization: `Bearer ${idToken}` },
+      });
+      if (!resp.ok) {
+        setIsServerAdmin(false);
+        return;
+      }
+      const data = (await resp.json().catch(() => ({}))) as { isAdmin?: boolean };
+      setIsServerAdmin(Boolean(data.isAdmin));
+    } catch {
+      setIsServerAdmin(false);
+    }
+  };
+
+  useEffect(() => {
+    if (isAdminModalOpen) {
+      void refreshAdminCodeStatus();
+    }
+  }, [isAdminModalOpen]);
+
   // Firebase Auth listener + /admins/{uid} role verification + /users/{uid} & /userMfa/{uid} sync
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, async (user) => {
       setFirebaseUser(user);
+      if (googleAuthInProgressRef.current) {
+        if (user && !user.isAnonymous && user.email) {
+          void syncServerAdminSession(user);
+        } else {
+          setIsServerAdmin(false);
+        }
+        setCloudAdminAllowed(false);
+        setAuthLoading(false);
+        return;
+      }
+
       if (user && !user.isAnonymous && user.email) {
         try {
           const [profileSnap, mfaSnap] = await Promise.all([
             getDoc(doc(db, 'users', user.uid)),
             getDoc(doc(db, 'userMfa', user.uid)),
           ]);
+          let profileVerified = Boolean(user.emailVerified);
+          let authProvider: 'password' | 'google' = user.providerData.some(
+            (p) => p.providerId === 'google.com'
+          )
+            ? 'google'
+            : 'password';
           if (profileSnap.exists()) {
             const pdata = profileSnap.data() as Record<string, unknown>;
             const sClass = String(pdata.studentClass || '');
+            authProvider = pdata.authProvider === 'google' ? 'google' : 'password';
+            profileVerified = Boolean(user.emailVerified || pdata.emailOtpVerified === true);
             setCloudUserProfile({
               uid: user.uid,
               firstName: String(pdata.firstName || ''),
@@ -769,72 +861,76 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
                 sClass === '5' || sClass === '6' || sClass === '7' || sClass === '8'
                   ? (sClass as StudentClassLevel)
                   : undefined,
-              authProvider: pdata.authProvider === 'google' ? 'google' : 'password',
+              authProvider,
+              emailOtpVerified: profileVerified,
             });
           } else {
             setCloudUserProfile(null);
           }
 
-          if (mfaSnap.exists() && mfaSnap.data()?.enabled === true) {
-            const mdata = mfaSnap.data() as Record<string, unknown>;
-            const totpSecret = String(mdata.totpSecret || '');
-            const backupCodeHashes = Array.isArray(mdata.backupCodeHashes)
-              ? mdata.backupCodeHashes.map((h) => String(h))
-              : [];
+          const hasMfaEnabled = Boolean(mfaSnap.exists() && mfaSnap.data()?.enabled === true);
+          if (hasMfaEnabled) {
             setCloudMfaConfig({
               uid: user.uid,
               enabled: true,
-              totpSecret,
-              backupCodeHashes,
             });
-            let sessionVerified: string | null = null;
-            try {
-              sessionVerified = window.sessionStorage.getItem('arefin_pen_mfa_verified_uid_v1');
-            } catch {
-              sessionVerified = null;
-            }
-            if (sessionVerified === user.uid) {
+          } else {
+            setCloudMfaConfig(null);
+          }
+
+          let sessionVerified: string | null = null;
+          try {
+            sessionVerified = window.sessionStorage.getItem('arefin_pen_mfa_verified_uid_v1');
+          } catch {
+            sessionVerified = null;
+          }
+
+          if (profileSnap.exists() && authProvider === 'password' && !profileVerified) {
+            setPendingEmailVerification({
+              uid: user.uid,
+              email: user.email,
+              reason: 'verify-email',
+            });
+            setIsAuthModalOpen(true);
+          } else if (hasMfaEnabled && sessionVerified !== user.uid) {
+            const otpReady = await refreshEmailOtpServiceStatus();
+            if (!otpReady && user.emailVerified) {
               setMfaVerifiedUid(user.uid);
-              setPendingMfaChallenge(null);
+              setPendingEmailVerification(null);
             } else {
-              setPendingMfaChallenge({
+              setPendingEmailVerification({
                 uid: user.uid,
                 email: user.email,
-                totpSecret,
-                backupCodeHashes,
+                reason: 'login-2fa',
               });
               setIsAuthModalOpen(true);
             }
           } else {
-            setCloudMfaConfig(null);
-            setPendingMfaChallenge(null);
+            if (hasMfaEnabled) {
+              setMfaVerifiedUid(user.uid);
+            }
+            setPendingEmailVerification(null);
           }
         } catch {
           setCloudUserProfile(null);
           setCloudMfaConfig(null);
-          setPendingMfaChallenge(null);
+          setPendingEmailVerification(null);
         }
       } else {
         setCloudUserProfile(null);
         setCloudMfaConfig(null);
-        setPendingMfaChallenge(null);
+        setPendingEmailVerification(null);
+        setEmailOtpCooldownUntilMs(0);
         persistMfaVerifiedUid(null);
       }
 
-      if (user && user.emailVerified) {
-        if (isAuthorizedAdminEmail(user.email)) {
-          setCloudAdminAllowed(true);
-        } else {
-          try {
-            const adminSnap = await getDoc(doc(db, 'admins', user.uid));
-            setCloudAdminAllowed(adminSnap.exists());
-          } catch {
-            setCloudAdminAllowed(false);
-          }
-        }
+      if (user && !user.isAnonymous && user.email) {
+        void syncServerAdminSession(user);
       } else {
-        setCloudAdminAllowed(false);
+        setIsServerAdmin(false);
       }
+
+      setCloudAdminAllowed(false);
       setAuthLoading(false);
     });
     return () => unsub();
@@ -982,7 +1078,12 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
   // Subscribe to signed-in customer's own private orders (by uid and verified email)
   useEffect(() => {
-    if (!firebaseUser || firebaseUser.isAnonymous || !firebaseUser.email || pendingMfaChallenge) {
+    if (
+      !firebaseUser ||
+      firebaseUser.isAnonymous ||
+      !firebaseUser.email ||
+      pendingEmailVerification
+    ) {
       setCloudOrders([]);
       return;
     }
@@ -1055,7 +1156,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     firebaseUser?.email,
     firebaseUser?.emailVerified,
     firebaseUser?.isAnonymous,
-    pendingMfaChallenge,
+    pendingEmailVerification,
   ]);
 
   // Subscribe to all orders when signed in as verified Firebase Admin
@@ -1194,15 +1295,11 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
   useEffect(() => {
     try {
-      if (isLocalAdmin) {
-        localStorage.setItem('arefin_pen_admin_session_v2', JSON.stringify(true));
-      } else {
-        localStorage.removeItem('arefin_pen_admin_session_v2');
-      }
+      localStorage.removeItem('arefin_pen_admin_session_v2');
     } catch {
       // ignore
     }
-  }, [isLocalAdmin]);
+  }, []);
 
   // Sync URL hash for Back/Forward navigation
   useEffect(() => {
@@ -1237,6 +1334,9 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       } else if (base === 'info' && segments[1]) {
         setInfoTopic(segments[1] as InfoTopic);
         setRoute('info');
+      } else if (base === 'admin') {
+        setIsAdminModalOpen(true);
+        setRoute('home');
       } else {
         setRoute('home');
       }
@@ -1854,8 +1954,13 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   };
 
   const createOrder = async (order: TrackedOrder): Promise<TrackedOrder> => {
-    if (!firebaseUser || firebaseUser.isAnonymous || !firebaseUser.email || pendingMfaChallenge) {
-      throw new Error('Please complete sign-in and 2FA verification before placing your order.');
+    if (
+      !firebaseUser ||
+      firebaseUser.isAnonymous ||
+      !firebaseUser.email ||
+      pendingEmailVerification
+    ) {
+      throw new Error('Please verify your email address before placing your order.');
     }
 
     const cleanPhone = order.phone.trim();
@@ -2844,8 +2949,13 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     rating: number,
     comment?: string
   ): Promise<{ ok: boolean; error?: string }> => {
-    if (!firebaseUser || firebaseUser.isAnonymous || !firebaseUser.email || pendingMfaChallenge) {
-      return { ok: false, error: 'Please complete sign-in and 2FA verification to rate this product.' };
+    if (
+      !firebaseUser ||
+      firebaseUser.isAnonymous ||
+      !firebaseUser.email ||
+      pendingEmailVerification
+    ) {
+      return { ok: false, error: 'Please complete sign-in and email verification to rate this product.' };
     }
     const cleanRating = Math.min(5, Math.max(1, Math.round(Number(rating) || 0)));
     if (!Number.isFinite(cleanRating) || cleanRating < 1 || cleanRating > 5) {
@@ -2903,7 +3013,12 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   };
 
   const deleteProductRating = async (ratingId: string): Promise<{ ok: boolean; error?: string }> => {
-    if (!firebaseUser || firebaseUser.isAnonymous || !firebaseUser.email || pendingMfaChallenge) {
+    if (
+      !firebaseUser ||
+      firebaseUser.isAnonymous ||
+      !firebaseUser.email ||
+      pendingEmailVerification
+    ) {
       return { ok: false, error: 'Please complete sign-in first.' };
     }
     const target = cloudRatings.find((r) => r.id === ratingId);
@@ -2989,55 +3104,178 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }
   };
 
-  const checkAndQueueMfaForUser = async (user: User): Promise<boolean> => {
-    if (!user.email) return false;
+  const sendEmailOtpForUser = async (user: User): Promise<AuthActionResult> => {
+    if (!user.email) {
+      return { ok: false, error: 'No email address found for your account.' };
+    }
     try {
-      const mfaSnap = await getDoc(doc(db, 'userMfa', user.uid));
-      if (!mfaSnap.exists() || mfaSnap.data()?.enabled !== true) {
-        setCloudMfaConfig(null);
-        setPendingMfaChallenge(null);
-        return false;
-      }
-      const mdata = mfaSnap.data() as Record<string, unknown>;
-      const totpSecret = String(mdata.totpSecret || '');
-      const backupCodeHashes = Array.isArray(mdata.backupCodeHashes)
-        ? mdata.backupCodeHashes.map((h) => String(h))
-        : [];
-      setCloudMfaConfig({
-        uid: user.uid,
-        enabled: true,
-        totpSecret,
-        backupCodeHashes,
+      const idToken = await user.getIdToken();
+      const resp = await fetch('/api/auth/send-email-otp', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${idToken}`,
+        },
+        body: JSON.stringify({}),
       });
+      const contentType = resp.headers.get('content-type') || '';
+      if (!contentType.includes('application/json')) {
+        setEmailOtpServiceConfigured(false);
+        return {
+          ok: false,
+          code: 'EMAIL_SERVICE_UNAVAILABLE',
+          emailSent: false,
+          error:
+            'Gmail code sender is not configured yet (add SMTP_USER and Gmail App Password SMTP_PASS in Settings → Secrets, or run on the app server).',
+        };
+      }
+      const data = (await resp.json().catch(() => ({}))) as {
+        ok?: boolean;
+        code?: string;
+        error?: string;
+        cooldownSeconds?: number;
+        retryAfterSec?: number;
+      };
+      if (!resp.ok || !data.ok) {
+        if (data.code === 'EMAIL_TRANSPORT_NOT_CONFIGURED') {
+          setEmailOtpServiceConfigured(false);
+        }
+        if (typeof data.retryAfterSec === 'number' && data.retryAfterSec > 0) {
+          setEmailOtpCooldownUntilMs(Date.now() + data.retryAfterSec * 1000);
+        }
+        return {
+          ok: false,
+          code: data.code,
+          emailSent: false,
+          retryAfterSec: data.retryAfterSec,
+          error:
+            data.error ||
+            'Could not send the verification code email right now. Please check your SMTP Secrets and try again.',
+        };
+      }
+
+      setEmailOtpServiceConfigured(true);
+      const cooldownSeconds =
+        typeof data.cooldownSeconds === 'number' ? data.cooldownSeconds : 60;
+      setEmailOtpCooldownUntilMs(Date.now() + cooldownSeconds * 1000);
+      return {
+        ok: true,
+        emailSent: true,
+        cooldownSeconds,
+      };
+    } catch {
+      return {
+        ok: false,
+        code: 'EMAIL_SERVICE_UNAVAILABLE',
+        emailSent: false,
+        error: 'Unable to reach verification email service. Please try again.',
+      };
+    }
+  };
+
+  const sendEmailVerificationCode = async (): Promise<AuthActionResult> => {
+    const targetUser = auth.currentUser || firebaseUser;
+    if (!targetUser || targetUser.isAnonymous || !targetUser.email) {
+      return { ok: false, error: 'Please sign in first to receive a verification code.' };
+    }
+    const res = await sendEmailOtpForUser(targetUser);
+    if (res.ok) {
+      showToast(`6-digit code sent to ${targetUser.email}`);
+    }
+    return res;
+  };
+
+  const checkAndQueueEmailVerificationForUser = async (
+    user: User,
+    profileVerifiedHint?: boolean,
+    options?: { forceEmail2fa?: boolean }
+  ): Promise<AuthActionResult | null> => {
+    if (!user.email) return null;
+    try {
+      const [profileSnap, mfaSnap] = await Promise.all([
+        getDoc(doc(db, 'users', user.uid)),
+        getDoc(doc(db, 'userMfa', user.uid)),
+      ]);
+      const pdata = profileSnap.exists()
+        ? (profileSnap.data() as Record<string, unknown>)
+        : null;
+      const authProvider = pdata?.authProvider === 'google' ? 'google' : 'password';
+      const emailAlreadyVerified = Boolean(
+        user.emailVerified || profileVerifiedHint || pdata?.emailOtpVerified === true
+      );
+      const forceEmail2fa = Boolean(options?.forceEmail2fa);
+      const hasMfaEnabled = Boolean(
+        forceEmail2fa || (mfaSnap.exists() && mfaSnap.data()?.enabled === true)
+      );
+
+      if (hasMfaEnabled) {
+        setCloudMfaConfig({ uid: user.uid, enabled: true });
+      } else {
+        setCloudMfaConfig(null);
+      }
 
       let sessionVerified: string | null = null;
-      try {
-        sessionVerified = window.sessionStorage.getItem('arefin_pen_mfa_verified_uid_v1');
-      } catch {
-        sessionVerified = null;
-      }
-      if (sessionVerified === user.uid || mfaVerifiedUid === user.uid) {
-        persistMfaVerifiedUid(user.uid);
-        setPendingMfaChallenge(null);
-        return false;
+      if (forceEmail2fa) {
+        persistMfaVerifiedUid(null);
+      } else {
+        try {
+          sessionVerified = window.sessionStorage.getItem('arefin_pen_mfa_verified_uid_v1');
+        } catch {
+          sessionVerified = null;
+        }
       }
 
-      setPendingMfaChallenge({
+      const needsInitialEmailVerify = authProvider === 'password' && !emailAlreadyVerified;
+      const needsLogin2fa =
+        hasMfaEnabled && (forceEmail2fa || sessionVerified !== user.uid);
+
+      if (!needsInitialEmailVerify && !needsLogin2fa) {
+        if (hasMfaEnabled) {
+          persistMfaVerifiedUid(user.uid);
+        }
+        setPendingEmailVerification(null);
+        return null;
+      }
+
+      setPendingEmailVerification({
         uid: user.uid,
         email: user.email,
-        totpSecret,
-        backupCodeHashes,
+        reason: needsInitialEmailVerify ? 'verify-email' : 'login-2fa',
       });
       setIsAuthModalOpen(true);
-      return true;
+
+      const otpSendRes = await sendEmailOtpForUser(user);
+      if (
+        !otpSendRes.ok &&
+        (otpSendRes.code === 'EMAIL_TRANSPORT_NOT_CONFIGURED' ||
+          otpSendRes.code === 'EMAIL_SERVICE_UNAVAILABLE') &&
+        user.emailVerified
+      ) {
+        persistMfaVerifiedUid(user.uid);
+        setPendingEmailVerification(null);
+        setIsAuthModalOpen(false);
+        showToast(
+          'Signed in! Add SMTP_USER & SMTP_PASS in Settings → Secrets to receive Gmail 2FA codes.'
+        );
+        return null;
+      }
+
+      return {
+        ok: true,
+        requiresEmailCode: true,
+        emailSent: Boolean(otpSendRes.ok),
+        code: otpSendRes.code,
+        cooldownSeconds: otpSendRes.cooldownSeconds,
+        error: otpSendRes.ok ? undefined : otpSendRes.error,
+      };
     } catch {
-      return false;
+      return null;
     }
   };
 
   const registerCustomerWithEmail = async (
     input: RegisterCustomerInput,
-    options?: { keepModalOpenFor2fa?: boolean }
+    options?: { enableEmail2fa?: boolean }
   ): Promise<AuthActionResult> => {
     const firstName = input.firstName.trim().slice(0, 60);
     const lastName = input.lastName.trim().slice(0, 60);
@@ -3051,6 +3289,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         : input.phone.replace(/[\s-]/g, '').trim();
     const studentClass = input.studentClass;
     const password = input.password;
+    const cleanAdminCode = (input.adminCode || '').trim();
 
     if (firstName.length < 1) {
       return { ok: false, error: 'Please enter your first name.' };
@@ -3075,6 +3314,13 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }
     if (password.length < 6) {
       return { ok: false, error: 'Password must be at least 6 characters long.' };
+    }
+    if (cleanAdminCode.length > 0 && !/^\d{6}$/.test(cleanAdminCode)) {
+      return {
+        ok: false,
+        code: 'INVALID_ADMIN_CODE',
+        error: 'Admin access code must be 6 digits (or leave it empty for a customer account).',
+      };
     }
 
     // 1. Check whether username already exists BEFORE creating Auth account
@@ -3101,6 +3347,36 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       // Proceed to Firebase Auth & batch check if offline cache read fails
     }
 
+    // 2. If optional 6-digit admin access code was provided, verify it server-side BEFORE creating account
+    if (cleanAdminCode.length > 0) {
+      try {
+        const checkResp = await fetch('/api/auth/check-admin-code', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ code: cleanAdminCode }),
+        });
+        const checkData = (await checkResp.json().catch(() => ({}))) as {
+          ok?: boolean;
+          code?: string;
+          error?: string;
+        };
+        if (!checkResp.ok || !checkData.ok) {
+          return {
+            ok: false,
+            code: checkData.code || 'INVALID_ADMIN_CODE',
+            error:
+              checkData.error ||
+              'Invalid 6-digit admin access code. Clear the Admin Code field to create a customer account.',
+          };
+        }
+      } catch {
+        return {
+          ok: false,
+          error: 'Could not verify the admin access code right now. Please try again.',
+        };
+      }
+    }
+
     let createdUser: User | null = null;
     try {
       const cred = await createUserWithEmailAndPassword(auth, email, password);
@@ -3108,6 +3384,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       const fullName = `${firstName} ${lastName}`.trim().slice(0, 120);
       await updateProfile(cred.user, { displayName: fullName });
 
+      const enableEmail2fa = Boolean(options?.enableEmail2fa);
       const batch = writeBatch(db);
       batch.set(doc(db, 'users', cred.user.uid), {
         uid: cred.user.uid,
@@ -3119,6 +3396,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         phone: cleanPhone,
         studentClass,
         authProvider: 'password',
+        emailOtpVerified: false,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
@@ -3128,7 +3406,43 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         uid: cred.user.uid,
         createdAt: serverTimestamp(),
       });
+      if (enableEmail2fa) {
+        batch.set(doc(db, 'userMfa', cred.user.uid), {
+          uid: cred.user.uid,
+          enabled: true,
+          method: 'email',
+          enabledAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
       await batch.commit();
+
+      if (cleanAdminCode.length > 0) {
+        const idToken = await cred.user.getIdToken();
+        const claimResp = await fetch('/api/auth/claim-admin', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${idToken}`,
+          },
+          body: JSON.stringify({ code: cleanAdminCode }),
+        });
+        const claimData = (await claimResp.json().catch(() => ({}))) as {
+          ok?: boolean;
+          isAdmin?: boolean;
+          error?: string;
+        };
+        if (claimResp.ok && claimData.ok && claimData.isAdmin) {
+          setIsServerAdmin(true);
+          setIsLocalAdmin(true);
+        } else {
+          setIsServerAdmin(false);
+          setIsLocalAdmin(false);
+        }
+      } else {
+        setIsServerAdmin(false);
+        setIsLocalAdmin(false);
+      }
 
       setCloudUserProfile({
         uid: cred.user.uid,
@@ -3140,22 +3454,32 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         phone: cleanPhone,
         studentClass,
         authProvider: 'password',
+        emailOtpVerified: false,
       });
       setSavedPhonesByUid((prev) => ({
         ...prev,
         [cred.user.uid]: cleanPhone,
       }));
-      setCloudMfaConfig(null);
-      setPendingMfaChallenge(null);
+      setCloudMfaConfig(enableEmail2fa ? { uid: cred.user.uid, enabled: true } : null);
+      setPendingEmailVerification({
+        uid: cred.user.uid,
+        email,
+        reason: 'verify-email',
+      });
+      setIsAuthModalOpen(true);
 
-      void sendEmailVerification(cred.user).catch(() => {});
-      if (!options?.keepModalOpenFor2fa) {
-        setIsAuthModalOpen(false);
-        showToast(`Account created! Welcome, ${fullName}`);
-      } else {
-        showToast(`Account created! Finish setting up 2FA below.`);
+      const otpSendRes = await sendEmailOtpForUser(cred.user);
+      if (otpSendRes.ok) {
+        showToast(`Verification code sent to ${email}`);
       }
-      return { ok: true };
+      return {
+        ok: true,
+        requiresEmailCode: true,
+        emailSent: Boolean(otpSendRes.ok),
+        code: otpSendRes.code,
+        cooldownSeconds: otpSendRes.cooldownSeconds,
+        error: otpSendRes.ok ? undefined : otpSendRes.error,
+      };
     } catch (err) {
       const rawMsg = err instanceof Error ? err.message : String(err || '');
       const lower = rawMsg.toLowerCase();
@@ -3245,11 +3569,15 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
     try {
       const cred = await signInWithEmailAndPassword(auth, resolvedEmail, password);
+      setIsLocalAdmin(false);
+      void syncServerAdminSession(cred.user);
+      let profileVerified = Boolean(cred.user.emailVerified);
       try {
         const profileSnap = await getDoc(doc(db, 'users', cred.user.uid));
         if (profileSnap.exists()) {
           const pdata = profileSnap.data() as Record<string, unknown>;
           const sClass = String(pdata.studentClass || '');
+          profileVerified = Boolean(cred.user.emailVerified || pdata.emailOtpVerified === true);
           setCloudUserProfile({
             uid: cred.user.uid,
             firstName: String(pdata.firstName || ''),
@@ -3263,15 +3591,19 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
                 ? (sClass as StudentClassLevel)
                 : undefined,
             authProvider: pdata.authProvider === 'google' ? 'google' : 'password',
+            emailOtpVerified: profileVerified,
           });
         }
       } catch {
         // Non-blocking profile fetch
       }
 
-      const requires2fa = await checkAndQueueMfaForUser(cred.user);
-      if (requires2fa) {
-        return { ok: true, requires2fa: true };
+      const verifyChallenge = await checkAndQueueEmailVerificationForUser(
+        cred.user,
+        profileVerified
+      );
+      if (verifyChallenge) {
+        return verifyChallenge;
       }
 
       setIsAuthModalOpen(false);
@@ -3289,7 +3621,50 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }
   };
 
-  const loginCustomerWithGoogle = async (phone?: string): Promise<AuthActionResult> => {
+  const loginCustomerWithGoogle = async (
+    phone?: string,
+    options?: { isSignUp?: boolean; adminCode?: string }
+  ): Promise<AuthActionResult> => {
+    const isSignUp = Boolean(options?.isSignUp);
+    const cleanAdminCode = isSignUp ? (options?.adminCode || '').trim() : '';
+
+    if (cleanAdminCode.length > 0) {
+      if (!/^\d{6}$/.test(cleanAdminCode)) {
+        return {
+          ok: false,
+          code: 'INVALID_ADMIN_CODE',
+          error: 'Admin access code must be 6 digits (or uncheck You Are Admin?).',
+        };
+      }
+      try {
+        const checkResp = await fetch('/api/auth/check-admin-code', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ code: cleanAdminCode }),
+        });
+        const checkData = (await checkResp.json().catch(() => ({}))) as {
+          ok?: boolean;
+          code?: string;
+          error?: string;
+        };
+        if (!checkResp.ok || !checkData.ok) {
+          return {
+            ok: false,
+            code: checkData.code || 'INVALID_ADMIN_CODE',
+            error:
+              checkData.error ||
+              'Invalid 6-digit admin access code. Uncheck You Are Admin? to sign up as a customer.',
+          };
+        }
+      } catch {
+        return {
+          ok: false,
+          error: 'Could not verify the admin access code right now. Please try again.',
+        };
+      }
+    }
+
+    googleAuthInProgressRef.current = true;
     try {
       const cred = await signInWithPopup(auth, googleProvider);
       const user = cred.user;
@@ -3301,10 +3676,17 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         }));
       }
 
+      let profileVerified = Boolean(user.emailVerified);
+      let shouldForce2fa = false;
+      const otpServiceReady = await refreshEmailOtpServiceStatus();
       if (user && user.email) {
         try {
           const userRef = doc(db, 'users', user.uid);
-          const existingSnap = await getDoc(userRef);
+          const mfaRef = doc(db, 'userMfa', user.uid);
+          const [existingSnap, mfaSnap] = await Promise.all([
+            getDoc(userRef),
+            getDoc(mfaRef),
+          ]);
           if (!existingSnap.exists()) {
             const nameParts = (user.displayName || user.email.split('@')[0] || 'Customer')
               .trim()
@@ -3312,7 +3694,11 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
             const firstName = (nameParts[0] || 'Customer').slice(0, 60);
             const lastName = (nameParts.slice(1).join(' ') || 'Member').slice(0, 60);
             const fullName = `${firstName} ${lastName}`.trim().slice(0, 120);
-            await setDoc(userRef, {
+            profileVerified = Boolean(user.emailVerified);
+            shouldForce2fa = otpServiceReady;
+
+            const batch = writeBatch(db);
+            batch.set(userRef, {
               uid: user.uid,
               firstName,
               lastName,
@@ -3320,9 +3706,31 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
               email: user.email.toLowerCase(),
               ...(cleanPhone ? { phone: cleanPhone } : {}),
               authProvider: 'google',
+              emailOtpVerified: Boolean(user.emailVerified),
               createdAt: serverTimestamp(),
               updatedAt: serverTimestamp(),
             });
+            if (otpServiceReady) {
+              if (!mfaSnap.exists()) {
+                batch.set(mfaRef, {
+                  uid: user.uid,
+                  enabled: true,
+                  method: 'email',
+                  enabledAt: serverTimestamp(),
+                  updatedAt: serverTimestamp(),
+                });
+              } else if (mfaSnap.data()?.enabled !== true) {
+                batch.update(mfaRef, {
+                  enabled: true,
+                  updatedAt: serverTimestamp(),
+                });
+              }
+            }
+            await batch.commit();
+
+            if (otpServiceReady) {
+              setCloudMfaConfig({ uid: user.uid, enabled: true });
+            }
             setCloudUserProfile({
               uid: user.uid,
               firstName,
@@ -3331,9 +3739,11 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
               email: user.email.toLowerCase(),
               phone: cleanPhone || undefined,
               authProvider: 'google',
+              emailOtpVerified: Boolean(user.emailVerified),
             });
           } else {
             const pdata = existingSnap.data() as Record<string, unknown>;
+            profileVerified = Boolean(user.emailVerified || pdata.emailOtpVerified === true);
             if (cleanPhone && cleanPhone !== pdata.phone) {
               await updateDoc(userRef, {
                 phone: cleanPhone,
@@ -3354,16 +3764,81 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
                   ? (sClass as StudentClassLevel)
                   : undefined,
               authProvider: pdata.authProvider === 'google' ? 'google' : 'password',
+              emailOtpVerified: profileVerified,
             });
+
+            if (isSignUp && otpServiceReady) {
+              shouldForce2fa = true;
+              if (!mfaSnap.exists()) {
+                await setDoc(mfaRef, {
+                  uid: user.uid,
+                  enabled: true,
+                  method: 'email',
+                  enabledAt: serverTimestamp(),
+                  updatedAt: serverTimestamp(),
+                });
+              } else if (mfaSnap.data()?.enabled !== true) {
+                await updateDoc(mfaRef, {
+                  enabled: true,
+                  updatedAt: serverTimestamp(),
+                });
+              }
+              setCloudMfaConfig({ uid: user.uid, enabled: true });
+            }
           }
         } catch {
-          // Non-blocking profile sync
+          if (isSignUp && otpServiceReady) {
+            shouldForce2fa = true;
+          }
         }
       }
 
-      const requires2fa = await checkAndQueueMfaForUser(user);
-      if (requires2fa) {
-        return { ok: true, requires2fa: true };
+      if (cleanAdminCode.length > 0 && user) {
+        try {
+          const idToken = await user.getIdToken();
+          const claimResp = await fetch('/api/auth/claim-admin', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${idToken}`,
+            },
+            body: JSON.stringify({ code: cleanAdminCode }),
+          });
+          const claimData = (await claimResp.json().catch(() => ({}))) as {
+            ok?: boolean;
+            isAdmin?: boolean;
+          };
+          if (claimResp.ok && claimData.ok && claimData.isAdmin) {
+            setIsServerAdmin(true);
+            setIsLocalAdmin(true);
+          } else {
+            setIsLocalAdmin(false);
+          }
+        } catch {
+          setIsLocalAdmin(false);
+        }
+      } else if (user) {
+        if (!isAuthorizedAdminEmail(user.email)) {
+          setIsLocalAdmin(false);
+        }
+        await syncServerAdminSession(user);
+      }
+
+      const askAdminAfterGoogleSignUp = isSignUp && cleanAdminCode.length === 0;
+      if (askAdminAfterGoogleSignUp) {
+        setPendingGoogleAdminPrompt(true);
+      }
+
+      const verifyChallenge = await checkAndQueueEmailVerificationForUser(user, profileVerified, {
+        forceEmail2fa: shouldForce2fa,
+      });
+      if (verifyChallenge) {
+        return verifyChallenge;
+      }
+
+      if (askAdminAfterGoogleSignUp) {
+        setIsAuthModalOpen(true);
+        return { ok: true };
       }
 
       setIsAuthModalOpen(false);
@@ -3371,149 +3846,157 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       return { ok: true };
     } catch (err) {
       return { ok: false, error: formatLiveSyncError(err, 'Google sign-in failed.') };
+    } finally {
+      googleAuthInProgressRef.current = false;
     }
   };
 
-  const prepare2faSetup = (): MfaEnrollmentDraft | null => {
-    const label =
-      cloudUserProfile?.email || firebaseUser?.email || 'arefin-mart-customer';
-    const secret = generateBase32Secret(20);
-    const otpAuthUri = buildOtpAuthUri(label, secret, 'Arefin Mart');
-    const backupCodes = generateBackupCodes(6);
-    return { secret, otpAuthUri, backupCodes };
-  };
-
-  const enable2fa = async (
-    secret: string,
-    code: string,
-    backupCodes: string[]
-  ): Promise<AuthActionResult> => {
-    if (!firebaseUser || firebaseUser.isAnonymous || !firebaseUser.email) {
-      return { ok: false, error: 'Please sign in first to enable Two-Factor Authentication.' };
-    }
-    const cleanSecret = secret.toUpperCase().replace(/[^A-Z2-7]/g, '');
-    if (cleanSecret.length < 16 || cleanSecret.length > 64) {
-      return { ok: false, error: 'Invalid 2FA setup secret. Please restart setup.' };
+  const verifyEmailCode = async (code: string): Promise<AuthActionResult> => {
+    const targetUser = auth.currentUser || firebaseUser;
+    if (!targetUser || targetUser.isAnonymous || !targetUser.email) {
+      return { ok: false, error: 'Session expired. Please sign in again.' };
     }
 
-    const valid = await verifyTotpCode(cleanSecret, code);
-    if (!valid) {
+    const digits = code.replace(/\D/g, '');
+    if (digits.length !== 6) {
       return {
         ok: false,
-        error:
-          'Incorrect 6-digit authenticator code. Confirm your authenticator clock is synced and enter the latest code.',
+        error: 'Please enter or paste the 6-digit verification code from your email.',
       };
     }
 
     try {
-      const backupCodeHashes = await Promise.all(
-        backupCodes.slice(0, 8).map((c) => hashBackupCode(c))
+      const idToken = await targetUser.getIdToken();
+      const resp = await fetch('/api/auth/verify-email-otp', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${idToken}`,
+        },
+        body: JSON.stringify({ code: digits }),
+      });
+      const data = (await resp.json().catch(() => ({}))) as {
+        ok?: boolean;
+        error?: string;
+      };
+      if (!resp.ok || !data.ok) {
+        return {
+          ok: false,
+          error: data.error || 'Invalid or expired verification code. Please try again.',
+        };
+      }
+
+      try {
+        const userRef = doc(db, 'users', targetUser.uid);
+        const snap = await getDoc(userRef);
+        if (snap.exists()) {
+          await updateDoc(userRef, {
+            emailOtpVerified: true,
+            emailOtpVerifiedAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        }
+      } catch {
+        // Non-blocking profile verification stamp
+      }
+
+      setCloudUserProfile((prev) =>
+        prev && prev.uid === targetUser.uid ? { ...prev, emailOtpVerified: true } : prev
       );
-      await setDoc(doc(db, 'userMfa', firebaseUser.uid), {
-        uid: firebaseUser.uid,
+      persistMfaVerifiedUid(targetUser.uid);
+      const wasChallenge = Boolean(pendingEmailVerification);
+      setPendingEmailVerification(null);
+      setEmailOtpCooldownUntilMs(0);
+      if (wasChallenge && !pendingGoogleAdminPrompt) {
+        setIsAuthModalOpen(false);
+      }
+      showToast('Email verified! Welcome to Arefin Mart');
+      return { ok: true };
+    } catch {
+      return {
+        ok: false,
+        error: 'Unable to verify code right now. Please try again.',
+      };
+    }
+  };
+
+  const enableEmail2fa = async (): Promise<AuthActionResult> => {
+    const targetUser = auth.currentUser || firebaseUser;
+    if (!targetUser || targetUser.isAnonymous || !targetUser.email) {
+      return { ok: false, error: 'Please sign in first to enable Gmail Two-Factor Authentication.' };
+    }
+
+    const otpReady = await refreshEmailOtpServiceStatus();
+    if (!otpReady) {
+      return {
+        ok: false,
+        error:
+          'Add SMTP_USER and a Gmail App Password (SMTP_PASS) in Settings → Secrets before enabling Gmail 2FA codes.',
+      };
+    }
+
+    try {
+      await setDoc(doc(db, 'userMfa', targetUser.uid), {
+        uid: targetUser.uid,
         enabled: true,
-        totpSecret: cleanSecret,
-        backupCodeHashes,
+        method: 'email',
         enabledAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
-      setCloudMfaConfig({
-        uid: firebaseUser.uid,
-        enabled: true,
-        totpSecret: cleanSecret,
-        backupCodeHashes,
-      });
-      persistMfaVerifiedUid(firebaseUser.uid);
-      setPendingMfaChallenge(null);
-      showToast('Two-Factor Authentication (2FA) enabled');
+      setCloudMfaConfig({ uid: targetUser.uid, enabled: true });
+      persistMfaVerifiedUid(targetUser.uid);
+      showToast('Email Two-Factor Authentication enabled');
       return { ok: true };
     } catch (err) {
       return {
         ok: false,
-        error: formatLiveSyncError(err, 'Could not enable Two-Factor Authentication right now.'),
+        error: formatLiveSyncError(
+          err,
+          'Could not enable Email Two-Factor Authentication right now.'
+        ),
       };
     }
   };
 
-  const verify2faChallenge = async (code: string): Promise<AuthActionResult> => {
-    if (!pendingMfaChallenge) {
-      return { ok: false, error: 'No pending 2FA verification challenge.' };
+  const disableEmail2fa = async (code: string): Promise<AuthActionResult> => {
+    const targetUser = auth.currentUser || firebaseUser;
+    if (!targetUser || !cloudMfaConfig || cloudMfaConfig.uid !== targetUser.uid) {
+      return { ok: false, error: 'Email Two-Factor Authentication is not currently enabled.' };
     }
-    const trimmed = code.trim();
-    if (!trimmed) {
-      return { ok: false, error: 'Please enter your 6-digit authenticator code or backup code.' };
-    }
-
-    const totpValid = await verifyTotpCode(pendingMfaChallenge.totpSecret, trimmed);
-    if (totpValid) {
-      persistMfaVerifiedUid(pendingMfaChallenge.uid);
-      setPendingMfaChallenge(null);
-      setIsAuthModalOpen(false);
-      showToast('2FA verified — welcome back!');
-      return { ok: true };
-    }
-
-    const normalizedBackup = trimmed.replace(/[^a-zA-Z0-9]/g, '').toUpperCase();
-    if (normalizedBackup.length >= 6) {
-      const codeHash = await hashBackupCode(normalizedBackup);
-      const matchIdx = pendingMfaChallenge.backupCodeHashes.indexOf(codeHash);
-      if (matchIdx !== -1) {
-        const nextHashes = pendingMfaChallenge.backupCodeHashes.filter((_, idx) => idx !== matchIdx);
-        try {
-          await updateDoc(doc(db, 'userMfa', pendingMfaChallenge.uid), {
-            backupCodeHashes: nextHashes,
-            updatedAt: serverTimestamp(),
-          });
-        } catch {
-          // Allow login even if backup hash consumption update hits transient offline issue
-        }
-        setCloudMfaConfig((prev) =>
-          prev && prev.uid === pendingMfaChallenge.uid
-            ? { ...prev, backupCodeHashes: nextHashes }
-            : prev
-        );
-        persistMfaVerifiedUid(pendingMfaChallenge.uid);
-        setPendingMfaChallenge(null);
-        setIsAuthModalOpen(false);
-        showToast('Backup code accepted — 2FA verified');
-        return { ok: true };
-      }
-    }
-
-    return {
-      ok: false,
-      error: 'Invalid 6-digit code or backup recovery code. Please try again.',
-    };
-  };
-
-  const disable2fa = async (code: string): Promise<AuthActionResult> => {
-    if (!firebaseUser || !cloudMfaConfig || cloudMfaConfig.uid !== firebaseUser.uid) {
-      return { ok: false, error: 'Two-Factor Authentication is not currently enabled.' };
-    }
-    const trimmed = code.trim();
-    if (!trimmed) {
-      return { ok: false, error: 'Enter your current 6-digit authenticator code or a backup code.' };
-    }
-
-    let authorized = await verifyTotpCode(cloudMfaConfig.totpSecret, trimmed);
-    if (!authorized) {
-      const codeHash = await hashBackupCode(trimmed);
-      authorized = cloudMfaConfig.backupCodeHashes.includes(codeHash);
-    }
-
-    if (!authorized) {
+    const digits = code.replace(/\D/g, '');
+    if (digits.length !== 6) {
       return {
         ok: false,
-        error: 'Incorrect verification code. Please check your authenticator app and try again.',
+        error: 'Enter the 6-digit verification code sent to your email to confirm disabling 2FA.',
       };
     }
 
     try {
-      await deleteDoc(doc(db, 'userMfa', firebaseUser.uid));
+      const idToken = await targetUser.getIdToken();
+      const resp = await fetch('/api/auth/verify-email-otp', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${idToken}`,
+        },
+        body: JSON.stringify({ code: digits }),
+      });
+      const data = (await resp.json().catch(() => ({}))) as {
+        ok?: boolean;
+        error?: string;
+      };
+      if (!resp.ok || !data.ok) {
+        return {
+          ok: false,
+          error: data.error || 'Incorrect verification code. Click "Send Code" for a new code.',
+        };
+      }
+
+      await deleteDoc(doc(db, 'userMfa', targetUser.uid));
       setCloudMfaConfig(null);
-      setPendingMfaChallenge(null);
-      persistMfaVerifiedUid(null);
-      showToast('Two-Factor Authentication disabled');
+      setPendingEmailVerification(null);
+      setEmailOtpCooldownUntilMs(0);
+      showToast('Email Two-Factor Authentication disabled');
       return { ok: true };
     } catch (err) {
       return {
@@ -3523,9 +4006,35 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }
   };
 
-  const cancel2faChallenge = async () => {
-    setPendingMfaChallenge(null);
+  const skipUnavailableEmail2fa = () => {
+    const targetUser = auth.currentUser || firebaseUser;
+    if (!targetUser || targetUser.isAnonymous) return;
+    persistMfaVerifiedUid(targetUser.uid);
+    setPendingEmailVerification(null);
+    setEmailOtpCooldownUntilMs(0);
+    if (!pendingGoogleAdminPrompt) {
+      setIsAuthModalOpen(false);
+      showToast('Signed in to your account');
+    }
+  };
+
+  const completeGoogleAdminPrompt = (choice: 'customer' | 'admin') => {
+    setPendingGoogleAdminPrompt(false);
+    setIsAuthModalOpen(false);
+    if (choice === 'admin') {
+      showToast('Admin account activated!');
+    } else {
+      showToast('Customer account ready!');
+    }
+  };
+
+  const cancelEmailVerification = async () => {
+    setPendingEmailVerification(null);
+    setPendingGoogleAdminPrompt(false);
     setCloudMfaConfig(null);
+    setEmailOtpCooldownUntilMs(0);
+    setIsServerAdmin(false);
+    setIsLocalAdmin(false);
     persistMfaVerifiedUid(null);
     try {
       await signOut(auth);
@@ -3533,11 +4042,97 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       // Ignore signOut error cleanly
     }
     setIsAuthModalOpen(false);
-    showToast('Sign-in cancelled');
+    showToast('Verification cancelled');
   };
 
   const loginDemoUser = async (_name: string, _email: string, phone: string) => {
     return loginCustomerWithGoogle(phone);
+  };
+
+  const updateCustomerProfile: StoreContextValue['updateCustomerProfile'] = async (input) => {
+    const targetUser = auth.currentUser || firebaseUser;
+    if (!targetUser || targetUser.isAnonymous || !targetUser.email) {
+      return { ok: false, error: 'Please sign in first to edit your profile.' };
+    }
+
+    const firstName = input.firstName.trim().slice(0, 60);
+    const lastName = input.lastName.trim().slice(0, 60);
+    const studentClass = input.studentClass;
+
+    if (firstName.length < 1) {
+      return { ok: false, error: 'Please enter your first name.' };
+    }
+    if (lastName.length < 1) {
+      return { ok: false, error: 'Please enter your last name.' };
+    }
+    if (!['5', '6', '7', '8'].includes(studentClass)) {
+      return { ok: false, error: 'Please select Class 5, 6, 7, or 8.' };
+    }
+
+    const fullName = `${firstName} ${lastName}`.trim().slice(0, 120);
+
+    try {
+      await updateProfile(targetUser, { displayName: fullName }).catch(() => {});
+
+      const userRef = doc(db, 'users', targetUser.uid);
+      const existingSnap = await getDoc(userRef);
+
+      if (existingSnap.exists()) {
+        await updateDoc(userRef, {
+          firstName,
+          lastName,
+          fullName,
+          studentClass,
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        const authProvider: 'password' | 'google' = targetUser.providerData.some(
+          (p) => p.providerId === 'google.com'
+        )
+          ? 'google'
+          : 'password';
+        await setDoc(userRef, {
+          uid: targetUser.uid,
+          firstName,
+          lastName,
+          fullName,
+          email: targetUser.email.toLowerCase(),
+          authProvider,
+          studentClass,
+          emailOtpVerified: Boolean(targetUser.emailVerified),
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+
+      setCloudUserProfile((prev) => {
+        const fallbackAuthProvider: 'password' | 'google' = targetUser.providerData.some(
+          (p) => p.providerId === 'google.com'
+        )
+          ? 'google'
+          : 'password';
+        return {
+          uid: targetUser.uid,
+          firstName,
+          lastName,
+          fullName,
+          username: prev?.username,
+          email: prev?.email || targetUser.email || '',
+          phone: prev?.phone,
+          studentClass,
+          authProvider: prev?.authProvider || fallbackAuthProvider,
+          emailOtpVerified: prev?.emailOtpVerified ?? Boolean(targetUser.emailVerified),
+        };
+      });
+
+      showToast('Profile updated');
+      return { ok: true };
+    } catch (err) {
+      return {
+        ok: false,
+        error: formatLiveSyncError(err, 'Could not update your profile right now.'),
+      };
+    }
   };
 
   const logoutDemoUser = async () => {
@@ -3545,8 +4140,11 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       await signOut(auth);
       setCloudUserProfile(null);
       setCloudMfaConfig(null);
-      setPendingMfaChallenge(null);
+      setPendingEmailVerification(null);
+      setPendingGoogleAdminPrompt(false);
+      setEmailOtpCooldownUntilMs(0);
       persistMfaVerifiedUid(null);
+      setIsServerAdmin(false);
       setIsLocalAdmin(false);
       showToast('Signed out');
     } catch (err) {
@@ -3554,14 +4152,13 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }
   };
 
-  const loginAdmin = (email: string, password: string) => {
-    const normalizedEmail = email.trim().toLowerCase();
-    if (normalizedEmail !== ADMIN_ACCOUNT.email || password !== ADMIN_ACCOUNT.password) {
-      return { ok: false, error: 'Invalid admin Gmail or password.' };
-    }
-    setIsLocalAdmin(true);
-    showToast('Admin signed in');
-    return { ok: true };
+  const loginAdmin = (_email: string, _password: string) => {
+    setIsLocalAdmin(false);
+    return {
+      ok: false,
+      error:
+        'All previous admin access has been removed. Only accounts verified with the 6-digit Admin Access Code have admin access.',
+    };
   };
 
   const loginAdminWithGoogle = async () => {
@@ -3570,26 +4167,26 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       const user = cred.user;
       if (!user || !user.emailVerified) {
         await signOut(auth);
-        return { ok: false, error: 'A verified Google account is required for Admin Sync.' };
+        return { ok: false, error: 'A verified Google account is required.' };
       }
-      let allowed = isAuthorizedAdminEmail(user.email);
+      const idToken = await user.getIdToken();
+      const resp = await fetch('/api/auth/admin-session', {
+        headers: { Authorization: `Bearer ${idToken}` },
+      });
+      const data = (await resp.json().catch(() => ({}))) as { isAdmin?: boolean };
+      const allowed = Boolean(resp.ok && data.isAdmin);
       if (!allowed) {
-        try {
-          const adminSnap = await getDoc(doc(db, 'admins', user.uid));
-          allowed = adminSnap.exists();
-        } catch {
-          allowed = false;
-        }
-      }
-      if (!allowed) {
+        setIsLocalAdmin(false);
+        setIsServerAdmin(false);
+        setCloudAdminAllowed(false);
         return {
           ok: false,
-          error: 'This Google account is not authorized as a store admin.',
+          error:
+            'This Google account does not have admin access (all previous admin access was removed).',
         };
       }
-      setCloudAdminAllowed(true);
-      setIsLocalAdmin(true);
-      showToast('Live Cloud Admin Sync connected');
+      setIsServerAdmin(true);
+      showToast('Admin signed in');
       return { ok: true };
     } catch (err) {
       return { ok: false, error: formatLiveSyncError(err) };
@@ -3598,6 +4195,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
   const logoutAdmin = async () => {
     setIsLocalAdmin(false);
+    setIsServerAdmin(false);
     setCloudAdminAllowed(false);
     if (firebaseUser) {
       try {
@@ -3607,6 +4205,79 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       }
     }
     showToast('Admin signed out');
+  };
+
+  const setupSignupAdminCode = async (code: string): Promise<AuthActionResult> => {
+    const cleanCode = code.trim();
+    if (!/^\d{6}$/.test(cleanCode)) {
+      return { ok: false, error: 'Admin access code must be an exact 6-digit number.' };
+    }
+    const targetUser = auth.currentUser || firebaseUser;
+    if (!targetUser || !isFirebaseAdmin) {
+      return {
+        ok: false,
+        error: 'Sign in with the store owner Google account first to configure the signup code.',
+      };
+    }
+    try {
+      const idToken = await targetUser.getIdToken();
+      const resp = await fetch('/api/auth/setup-admin-code', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${idToken}`,
+        },
+        body: JSON.stringify({ code: cleanCode }),
+      });
+      const data = (await resp.json().catch(() => ({}))) as {
+        ok?: boolean;
+        error?: string;
+      };
+      if (!resp.ok || !data.ok) {
+        return { ok: false, error: data.error || 'Could not save admin signup code.' };
+      }
+      await refreshAdminCodeStatus();
+      showToast('6-digit signup admin access code is now active');
+      return { ok: true };
+    } catch {
+      return { ok: false, error: 'Unable to reach server to save signup admin code.' };
+    }
+  };
+
+  const claimAdminAccessWithCode = async (code: string): Promise<AuthActionResult> => {
+    const cleanCode = code.trim();
+    if (!/^\d{6}$/.test(cleanCode)) {
+      return { ok: false, error: 'Enter a valid 6-digit numeric Admin Access Code.' };
+    }
+    const targetUser = auth.currentUser || firebaseUser;
+    if (!targetUser) {
+      return { ok: false, error: 'Please sign in first to unlock admin access.' };
+    }
+    try {
+      const idToken = await targetUser.getIdToken();
+      const resp = await fetch('/api/auth/claim-admin', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${idToken}`,
+        },
+        body: JSON.stringify({ code: cleanCode }),
+      });
+      const data = (await resp.json().catch(() => ({}))) as {
+        ok?: boolean;
+        isAdmin?: boolean;
+        error?: string;
+      };
+      if (!resp.ok || !data.ok || !data.isAdmin) {
+        return { ok: false, error: data.error || 'Invalid 6-digit admin access code.' };
+      }
+      setIsServerAdmin(true);
+      setIsLocalAdmin(true);
+      showToast('Admin access unlocked');
+      return { ok: true };
+    } catch {
+      return { ok: false, error: 'Unable to reach server to verify admin access code.' };
+    }
   };
 
   const findOrder = async (
@@ -3706,22 +4377,31 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         loginCustomerWithCredentials,
         checkUsernameAvailability,
         loginCustomerWithGoogle,
+        updateCustomerProfile,
         logoutDemoUser,
         is2faEnabled,
-        mfaBackupCodesRemaining,
-        pendingMfaChallenge,
-        prepare2faSetup,
-        enable2fa,
-        disable2fa,
-        verify2faChallenge,
-        cancel2faChallenge,
+        isEmailOtpVerified,
+        pendingEmailVerification,
+        emailOtpCooldownUntilMs,
+        emailOtpServiceConfigured,
+        sendEmailVerificationCode,
+        verifyEmailCode,
+        enableEmail2fa,
+        disableEmail2fa,
+        skipUnavailableEmail2fa,
+        cancelEmailVerification,
         isAdmin,
         isFirebaseAdmin,
         adminEmail: isFirebaseAdmin
-          ? firebaseUser?.email || ADMIN_ACCOUNT.email
+          ? firebaseUser?.email || null
           : isAdmin
-          ? ADMIN_ACCOUNT.email
+          ? demoUser?.email || firebaseUser?.email || null
           : null,
+        adminCodeStatus,
+        setupSignupAdminCode,
+        claimAdminAccessWithCode,
+        pendingGoogleAdminPrompt,
+        completeGoogleAdminPrompt,
         isAdminModalOpen,
         setIsAdminModalOpen,
         isSearchOpen,

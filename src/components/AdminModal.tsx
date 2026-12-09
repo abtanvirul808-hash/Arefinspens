@@ -258,6 +258,8 @@ export const AdminModal: React.FC = () => {
   const {
     isAdmin,
     isFirebaseAdmin,
+    adminCodeStatus,
+    setupSignupAdminCode,
     isAdminModalOpen,
     setIsAdminModalOpen,
     loginAdmin,
@@ -287,6 +289,9 @@ export const AdminModal: React.FC = () => {
   const [error, setError] = useState('');
   const [googleLoading, setGoogleLoading] = useState(false);
   const [savingProduct, setSavingProduct] = useState(false);
+  const [signupAdminCodeInput, setSignupAdminCodeInput] = useState('');
+  const [savingSignupCode, setSavingSignupCode] = useState(false);
+  const [signupCodeError, setSignupCodeError] = useState('');
 
   // Admin modal tabs
   const [activeTab, setActiveTab] = useState<'orders' | 'products' | 'chat'>('orders');
@@ -1286,6 +1291,80 @@ export const AdminModal: React.FC = () => {
                   <Cloud className="w-3.5 h-3.5" />
                   <span>{googleLoading ? 'Connecting...' : 'Connect Google Sync'}</span>
                 </button>
+              </div>
+            )}
+
+            {isFirebaseAdmin && adminCodeStatus.source === 'none' && (
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  if (savingSignupCode) return;
+                  setSignupCodeError('');
+                  setSavingSignupCode(true);
+                  try {
+                    const res = await setupSignupAdminCode(signupAdminCodeInput);
+                    if (!res.ok) {
+                      setSignupCodeError(res.error || 'Could not activate signup admin code.');
+                    } else {
+                      setSignupAdminCodeInput('');
+                    }
+                  } finally {
+                    setSavingSignupCode(false);
+                  }
+                }}
+                className="rounded-xl border border-accent/45 bg-accent/5 px-3.5 py-2.5 space-y-2 shrink-0"
+                noValidate
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="text-xs font-bold text-[var(--text-main)]">
+                      Set 6-Digit Signup Admin Code
+                    </p>
+                    <p className="text-[11px] text-[var(--text-secondary)]">
+                      No signup admin code is active yet. Enter your 6-digit code below (or set
+                      ADMIN_ACCESS_CODE in Settings → Secrets).
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      maxLength={6}
+                      value={signupAdminCodeInput}
+                      onChange={(e) => {
+                        setSignupAdminCodeInput(e.target.value.replace(/\D/g, '').slice(0, 6));
+                        if (signupCodeError) setSignupCodeError('');
+                      }}
+                      placeholder="6-digit code"
+                      className="w-32 px-2.5 py-1.5 rounded-lg bg-[var(--bg-input)] border border-[var(--border-subtle)] text-xs font-mono-num tracking-[0.2em] text-center text-[var(--text-main)] focus:outline-none focus:border-accent"
+                    />
+                    <button
+                      type="submit"
+                      disabled={savingSignupCode || signupAdminCodeInput.length !== 6}
+                      className="px-3 py-1.5 rounded-lg bg-accent text-[var(--accent-cta-text)] text-xs font-semibold hover:opacity-90 disabled:opacity-50"
+                    >
+                      {savingSignupCode ? 'Saving...' : 'Activate'}
+                    </button>
+                  </div>
+                </div>
+                {signupCodeError && (
+                  <p className="text-[11px] font-medium text-rose-500">{signupCodeError}</p>
+                )}
+              </form>
+            )}
+
+            {isFirebaseAdmin && adminCodeStatus.configured && (
+              <div className="rounded-lg border border-emerald-500/35 bg-emerald-500/10 px-3 py-1.5 flex items-center justify-between gap-2 text-[11px] text-emerald-500 shrink-0">
+                <span className="font-semibold inline-flex items-center gap-1.5">
+                  <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                  <span>
+                    6-Digit Signup Admin Code Active (
+                    {adminCodeStatus.source === 'env'
+                      ? 'Configured via Secrets'
+                      : 'Active for Server Session'}
+                    )
+                  </span>
+                </span>
               </div>
             )}
 

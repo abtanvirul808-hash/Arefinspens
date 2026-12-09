@@ -1,18 +1,19 @@
 import React, { useEffect, useState } from 'react';
-import QRCode from 'qrcode';
 import {
   AlertTriangle,
   ArrowRight,
   Check,
   CheckCircle2,
-  Copy,
+  ClipboardPaste,
   Eye,
   EyeOff,
   KeyRound,
   LogOut,
+  Mail,
   Minus,
   Pencil,
   Plus,
+  RefreshCw,
   ShieldCheck,
   ShieldOff,
   ShoppingBag,
@@ -20,7 +21,7 @@ import {
   User,
   X,
 } from 'lucide-react';
-import { MfaEnrollmentDraft, useStore } from '../context/StoreContext';
+import { useStore } from '../context/StoreContext';
 import { getColorAvailableCount, isOtherProduct } from '../data/products';
 import { AccentThemeColor, StudentClassLevel } from '../types';
 import { CartItemVariantEditor } from './CartItemVariantEditor';
@@ -596,15 +597,24 @@ export const AuthModal: React.FC = () => {
     loginCustomerWithCredentials,
     checkUsernameAvailability,
     loginCustomerWithGoogle,
+    updateCustomerProfile,
     logoutDemoUser,
+    isAdmin,
+    claimAdminAccessWithCode,
+    pendingGoogleAdminPrompt,
+    completeGoogleAdminPrompt,
+    setIsAdminModalOpen,
     is2faEnabled,
-    mfaBackupCodesRemaining,
-    pendingMfaChallenge,
-    prepare2faSetup,
-    enable2fa,
-    disable2fa,
-    verify2faChallenge,
-    cancel2faChallenge,
+    isEmailOtpVerified,
+    pendingEmailVerification,
+    emailOtpCooldownUntilMs,
+    emailOtpServiceConfigured,
+    sendEmailVerificationCode,
+    verifyEmailCode,
+    enableEmail2fa,
+    disableEmail2fa,
+    skipUnavailableEmail2fa,
+    cancelEmailVerification,
     wishlist,
     orders,
     navigate,
@@ -626,70 +636,79 @@ export const AuthModal: React.FC = () => {
   const [studentClass, setStudentClass] = useState<StudentClassLevel>('5');
   const [registerPassword, setRegisterPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
+  const [isAdminSignupChecked, setIsAdminSignupChecked] = useState(false);
+  const [adminCode, setAdminCode] = useState('');
   const [showRegisterPassword, setShowRegisterPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
-  const [setup2faAfterRegister, setSetup2faAfterRegister] = useState(false);
 
-  // 2FA verification & enrollment UI state
-  const [mfaChallengeCode, setMfaChallengeCode] = useState('');
-  const [mfaDraft, setMfaDraft] = useState<MfaEnrollmentDraft | null>(null);
-  const [mfaQrDataUrl, setMfaQrDataUrl] = useState<string>('');
-  const [mfaSetupCode, setMfaSetupCode] = useState('');
+  // Post-Google Create Account "You Are Admin?" step state
+  const [googleAdminStep, setGoogleAdminStep] = useState<'ask' | 'code'>('ask');
+  const [postGoogleAdminCode, setPostGoogleAdminCode] = useState('');
+  const [postGoogleAdminError, setPostGoogleAdminError] = useState('');
+  const [postGoogleAdminLoading, setPostGoogleAdminLoading] = useState(false);
+
+  // Gmail 6-digit code verification & Email 2FA state
+  const [emailOtpCode, setEmailOtpCode] = useState('');
+  const [sendingCode, setSendingCode] = useState(false);
+  const [cooldownSecondsLeft, setCooldownSecondsLeft] = useState(0);
+  const [emailSendNotice, setEmailSendNotice] = useState<string | null>(null);
   const [mfaDisableMode, setMfaDisableMode] = useState(false);
   const [mfaDisableCode, setMfaDisableCode] = useState('');
-  const [copiedSecret, setCopiedSecret] = useState(false);
-  const [copiedBackupCodes, setCopiedBackupCodes] = useState(false);
 
   const [usernameExistsNotice, setUsernameExistsNotice] = useState<string | null>(null);
   const [accountConflict, setAccountConflict] = useState<'username' | 'email' | 'both' | null>(null);
   const [loading, setLoading] = useState(false);
   const [googleLoading, setGoogleLoading] = useState(false);
   const [error, setError] = useState('');
+  const [googleError, setGoogleError] = useState('');
+
+  // Customer Account category tabs & profile editing state
+  const [accountTab, setAccountTab] = useState<'info' | 'edit' | '2fa' | 'admin'>('info');
+  const [editFirstName, setEditFirstName] = useState('');
+  const [editLastName, setEditLastName] = useState('');
+  const [editStudentClass, setEditStudentClass] = useState<StudentClassLevel>('5');
+  const [savingProfile, setSavingProfile] = useState(false);
+  const [profileEditError, setProfileEditError] = useState('');
+  const [claimAdminCodeInput, setClaimAdminCodeInput] = useState('');
+  const [claimingAdmin, setClaimingAdmin] = useState(false);
+  const [claimAdminError, setClaimAdminError] = useState('');
 
   useEffect(() => {
-    let active = true;
-    if (!mfaDraft?.otpAuthUri) {
-      setMfaQrDataUrl('');
-      return;
-    }
-    void QRCode.toDataURL(mfaDraft.otpAuthUri, {
-      width: 184,
-      margin: 1,
-      color: { dark: '#09090b', light: '#ffffff' },
-    })
-      .then((url) => {
-        if (active) setMfaQrDataUrl(url);
-      })
-      .catch(() => {
-        if (active) setMfaQrDataUrl('');
-      });
-    return () => {
-      active = false;
+    const syncRemaining = () => {
+      const remaining = Math.max(0, Math.ceil((emailOtpCooldownUntilMs - Date.now()) / 1000));
+      setCooldownSecondsLeft(remaining);
     };
-  }, [mfaDraft?.otpAuthUri]);
+    syncRemaining();
+    if (emailOtpCooldownUntilMs <= Date.now()) return;
+    const timer = window.setInterval(syncRemaining, 500);
+    return () => window.clearInterval(timer);
+  }, [emailOtpCooldownUntilMs]);
 
   if (!isAuthModalOpen) return null;
 
-  const startMfaSetup = () => {
-    const draft = prepare2faSetup();
-    if (!draft) return;
-    setError('');
-    setMfaSetupCode('');
-    setMfaDisableMode(false);
-    setMfaDraft(draft);
-  };
-
   const handleCloseModal = () => {
-    if (pendingMfaChallenge) {
-      setMfaChallengeCode('');
-      void cancel2faChallenge();
+    if (pendingEmailVerification) {
+      setEmailOtpCode('');
+      setEmailSendNotice(null);
+      void cancelEmailVerification();
       return;
     }
-    setMfaDraft(null);
+    if (pendingGoogleAdminPrompt) {
+      setGoogleAdminStep('ask');
+      setPostGoogleAdminCode('');
+      setPostGoogleAdminError('');
+      completeGoogleAdminPrompt('customer');
+      return;
+    }
     setMfaDisableMode(false);
     setMfaDisableCode('');
-    setMfaSetupCode('');
+    setAccountTab('info');
+    setProfileEditError('');
+    setClaimAdminCodeInput('');
+    setClaimAdminError('');
+    setEmailSendNotice(null);
     setError('');
+    setGoogleError('');
     setIsAuthModalOpen(false);
   };
 
@@ -718,6 +737,7 @@ export const AuthModal: React.FC = () => {
     e.preventDefault();
     if (loading || googleLoading) return;
     setError('');
+    setEmailSendNotice(null);
     setAccountConflict(null);
     setLoading(true);
     try {
@@ -726,7 +746,16 @@ export const AuthModal: React.FC = () => {
         setError(res.error || 'Could not sign in right now.');
       } else {
         setLoginPassword('');
-        setMfaChallengeCode('');
+        setEmailOtpCode('');
+        if (res.requiresEmailCode) {
+          if (res.emailSent) {
+            setEmailSendNotice(
+              'A 6-digit verification code was sent to your Gmail. Copy it from your inbox and paste it below.'
+            );
+          } else if (res.error) {
+            setError(res.error);
+          }
+        }
       }
     } finally {
       setLoading(false);
@@ -737,6 +766,7 @@ export const AuthModal: React.FC = () => {
     e.preventDefault();
     if (loading || googleLoading) return;
     setError('');
+    setEmailSendNotice(null);
     setAccountConflict(null);
 
     if (registerPassword !== confirmPassword) {
@@ -744,20 +774,24 @@ export const AuthModal: React.FC = () => {
       return;
     }
 
+    const cleanAdminCode = isAdminSignupChecked ? adminCode.trim() : '';
+    if (cleanAdminCode.length > 0 && !/^\d{6}$/.test(cleanAdminCode)) {
+      setError('Admin access code must be 6 digits (or uncheck You Are Admin?).');
+      return;
+    }
+
     setLoading(true);
     try {
-      const res = await registerCustomerWithEmail(
-        {
-          firstName,
-          lastName,
-          username,
-          email,
-          phone,
-          studentClass,
-          password: registerPassword,
-        },
-        { keepModalOpenFor2fa: setup2faAfterRegister }
-      );
+      const res = await registerCustomerWithEmail({
+        firstName,
+        lastName,
+        username,
+        email,
+        phone,
+        studentClass,
+        password: registerPassword,
+        adminCode: cleanAdminCode || undefined,
+      });
       if (!res.ok) {
         setError(res.error || 'Could not create your account right now.');
         if (
@@ -770,10 +804,16 @@ export const AuthModal: React.FC = () => {
       } else {
         setRegisterPassword('');
         setConfirmPassword('');
+        setIsAdminSignupChecked(false);
+        setAdminCode('');
         setUsernameExistsNotice(null);
-        if (setup2faAfterRegister) {
-          setSetup2faAfterRegister(false);
-          startMfaSetup();
+        setEmailOtpCode('');
+        if (res.emailSent) {
+          setEmailSendNotice(
+            'Account created! A 6-digit code was sent to your Gmail. Copy it from Gmail and paste it below.'
+          );
+        } else if (res.error) {
+          setError(res.error);
         }
       }
     } finally {
@@ -784,52 +824,121 @@ export const AuthModal: React.FC = () => {
   const handleGoogleAuth = async () => {
     if (loading || googleLoading) return;
     setError('');
+    setGoogleError('');
+    setEmailSendNotice(null);
     setAccountConflict(null);
+    setGoogleAdminStep('ask');
+    setPostGoogleAdminCode('');
+    setPostGoogleAdminError('');
+
     setGoogleLoading(true);
     try {
-      const res = await loginCustomerWithGoogle(phone);
+      const res = await loginCustomerWithGoogle(phone, {
+        isSignUp: mode === 'register',
+      });
       if (!res.ok) {
-        setError(res.error || 'Could not sign in with Google.');
+        const msg = res.error || 'Could not sign in with Google.';
+        if (mode === 'register') {
+          setGoogleError(msg);
+        } else {
+          setError(msg);
+        }
       } else {
-        setMfaChallengeCode('');
+        setEmailOtpCode('');
+        if (mode === 'register') {
+          setIsAdminSignupChecked(false);
+          setAdminCode('');
+        }
+        if (res.requiresEmailCode) {
+          if (res.emailSent) {
+            setEmailSendNotice(
+              'A 6-digit 2FA verification code was sent to your Gmail. Copy and paste it below.'
+            );
+          } else if (res.error) {
+            setError(res.error);
+          }
+        }
       }
     } finally {
       setGoogleLoading(false);
     }
   };
 
-  const handleVerifyChallengeSubmit = async (e: React.FormEvent) => {
+  const handleSendOrResendCode = async () => {
+    if (sendingCode || cooldownSecondsLeft > 0) return;
+    setError('');
+    setEmailSendNotice(null);
+    setSendingCode(true);
+    try {
+      const res = await sendEmailVerificationCode();
+      if (!res.ok) {
+        setError(res.error || 'Could not send verification email right now.');
+      } else {
+        setEmailSendNotice(
+          'Verification code sent! Check your Gmail inbox (and Spam folder), copy the 6-digit code, and paste it below.'
+        );
+      }
+    } finally {
+      setSendingCode(false);
+    }
+  };
+
+  const handleVerifyEmailCodeSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (loading) return;
     setError('');
     setLoading(true);
     try {
-      const res = await verify2faChallenge(mfaChallengeCode);
+      const res = await verifyEmailCode(emailOtpCode);
       if (!res.ok) {
         setError(res.error || 'Invalid verification code.');
       } else {
-        setMfaChallengeCode('');
+        setEmailOtpCode('');
+        setEmailSendNotice(null);
       }
     } finally {
       setLoading(false);
     }
   };
 
-  const handleConfirmEnable2fa = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!mfaDraft || loading) return;
+  const handlePasteCodeFromClipboard = async (target: 'verify' | 'disable') => {
+    try {
+      const clipText = await navigator.clipboard.readText();
+      const digits = clipText.replace(/\D/g, '').slice(0, 6);
+      if (digits) {
+        if (target === 'verify') {
+          setEmailOtpCode(digits);
+        } else {
+          setMfaDisableCode(digits);
+        }
+        setError('');
+      }
+    } catch {
+      // Clipboard API requires user permission; Ctrl+V / long-press Paste still works directly in input
+    }
+  };
+
+  const handleEnableEmail2fa = async () => {
+    if (loading) return;
     setError('');
     setLoading(true);
     try {
-      const res = await enable2fa(mfaDraft.secret, mfaSetupCode, mfaDraft.backupCodes);
+      const res = await enableEmail2fa();
       if (!res.ok) {
-        setError(res.error || 'Could not verify code.');
-      } else {
-        setMfaDraft(null);
-        setMfaSetupCode('');
+        setError(res.error || 'Could not enable Email 2FA right now.');
       }
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleStartDisable2fa = async () => {
+    setError('');
+    setEmailSendNotice(null);
+    setMfaDisableCode('');
+    setMfaDisableMode(true);
+    if (cooldownSecondsLeft === 0) {
+      await handleSendOrResendCode();
     }
   };
 
@@ -839,30 +948,16 @@ export const AuthModal: React.FC = () => {
     setError('');
     setLoading(true);
     try {
-      const res = await disable2fa(mfaDisableCode);
+      const res = await disableEmail2fa(mfaDisableCode);
       if (!res.ok) {
         setError(res.error || 'Could not disable 2FA.');
       } else {
         setMfaDisableMode(false);
         setMfaDisableCode('');
+        setEmailSendNotice(null);
       }
     } finally {
       setLoading(false);
-    }
-  };
-
-  const handleCopyText = async (text: string, type: 'secret' | 'backup') => {
-    try {
-      await navigator.clipboard.writeText(text);
-      if (type === 'secret') {
-        setCopiedSecret(true);
-        window.setTimeout(() => setCopiedSecret(false), 1600);
-      } else {
-        setCopiedBackupCodes(true);
-        window.setTimeout(() => setCopiedBackupCodes(false), 1600);
-      }
-    } catch {
-      // Clipboard fallback unavailable
     }
   };
 
@@ -899,15 +994,23 @@ export const AuthModal: React.FC = () => {
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2.5">
             <div className="w-9 h-9 rounded-full bg-accent/15 border border-accent/40 flex items-center justify-center text-accent-bright">
-              {pendingMfaChallenge ? (
+              {pendingEmailVerification ? (
+                <Mail className="w-4 h-4" />
+              ) : pendingGoogleAdminPrompt ? (
                 <ShieldCheck className="w-4 h-4" />
               ) : (
                 <User className="w-4 h-4" />
               )}
             </div>
             <h2 className="font-display text-lg font-bold text-[var(--text-main)]">
-              {pendingMfaChallenge
-                ? 'Two-Factor Verification'
+              {pendingEmailVerification
+                ? pendingEmailVerification.reason === 'verify-email'
+                  ? 'Verify Your Gmail'
+                  : 'Gmail 2FA Code Required'
+                : pendingGoogleAdminPrompt
+                ? googleAdminStep === 'ask'
+                  ? 'You Are Admin?'
+                  : 'Enter Admin Access Code'
                 : isCustomerSignedIn && demoUser
                 ? 'Customer Account'
                 : mode === 'login'
@@ -925,35 +1028,65 @@ export const AuthModal: React.FC = () => {
           </button>
         </div>
 
-        {pendingMfaChallenge ? (
-          <form onSubmit={handleVerifyChallengeSubmit} className="space-y-4" noValidate>
-            <div className="p-3.5 rounded-xl border border-accent/35 bg-accent/5 space-y-1">
-              <p className="text-xs font-semibold text-[var(--text-main)]">
-                2FA Code Required for {pendingMfaChallenge.email}
+        {pendingEmailVerification ? (
+          <form onSubmit={handleVerifyEmailCodeSubmit} className="space-y-4" noValidate>
+            <div className="p-3.5 rounded-xl border border-accent/35 bg-accent/5 space-y-1.5">
+              <p className="text-xs font-semibold text-[var(--text-main)] flex items-center gap-1.5">
+                <Mail className="w-3.5 h-3.5 text-accent shrink-0" />
+                <span>Code destination: {pendingEmailVerification.email}</span>
               </p>
               <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
-                Open your Authenticator app (Google Authenticator, Authy, or Microsoft Authenticator)
-                and enter the 6-digit code, or enter a saved 8-character backup code.
+                Open your Gmail inbox, copy the 6-digit verification code we sent to{' '}
+                <strong className="text-[var(--text-main)]">
+                  {pendingEmailVerification.email}
+                </strong>
+                , and paste it below to verify your email.
               </p>
             </div>
 
-            <div>
-              <label
-                htmlFor="auth-2fa-challenge-code"
-                className="block text-xs font-medium text-[var(--text-secondary)] mb-1"
-              >
-                6-Digit Code or Backup Code *
-              </label>
+            {emailSendNotice && (
+              <p className="text-xs font-medium text-emerald-500 bg-emerald-500/10 border border-emerald-500/35 rounded-xl px-3 py-2">
+                {emailSendNotice}
+              </p>
+            )}
+
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <label
+                  htmlFor="auth-email-otp-code"
+                  className="block text-xs font-medium text-[var(--text-secondary)]"
+                >
+                  6-Digit Gmail Verification Code *
+                </label>
+                <button
+                  type="button"
+                  onClick={() => void handlePasteCodeFromClipboard('verify')}
+                  className="text-[11px] font-semibold text-accent dark:text-accent-bright inline-flex items-center gap-1 hover:underline"
+                >
+                  <ClipboardPaste className="w-3 h-3" />
+                  <span>Paste Code</span>
+                </button>
+              </div>
               <input
-                id="auth-2fa-challenge-code"
+                id="auth-email-otp-code"
                 type="text"
+                inputMode="numeric"
                 autoComplete="one-time-code"
+                maxLength={6}
                 autoFocus
                 required
-                value={mfaChallengeCode}
-                onChange={(e) => setMfaChallengeCode(e.target.value)}
-                placeholder="123456 or XXXX-XXXX"
-                className="w-full min-h-[44px] px-3.5 py-2 rounded-xl bg-[var(--bg-input)] border border-[var(--border-subtle)] text-center text-base font-mono-num tracking-widest text-[var(--text-main)] focus:outline-none focus:border-accent"
+                value={emailOtpCode}
+                onChange={(e) => setEmailOtpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                onPaste={(e) => {
+                  const pasted = e.clipboardData.getData('text').replace(/\D/g, '').slice(0, 6);
+                  if (pasted) {
+                    e.preventDefault();
+                    setEmailOtpCode(pasted);
+                    setError('');
+                  }
+                }}
+                placeholder="123456"
+                className="w-full min-h-[48px] px-4 py-2.5 rounded-xl bg-[var(--bg-input)] border border-[var(--border-subtle)] text-center text-xl font-mono-num tracking-[0.35em] text-[var(--text-main)] focus:outline-none focus:border-accent"
               />
             </div>
 
@@ -966,252 +1099,747 @@ export const AuthModal: React.FC = () => {
             <div className="space-y-2">
               <button
                 type="submit"
-                disabled={loading}
+                disabled={loading || emailOtpCode.length !== 6}
                 className="w-full min-h-[44px] py-2.5 px-4 rounded-xl text-sm font-semibold text-[var(--accent-cta-text)] cta-glow-red disabled:opacity-60"
               >
-                {loading ? 'Verifying Code...' : 'Verify & Sign In'}
+                {loading ? 'Verifying Code...' : 'Verify Email'}
               </button>
-              <button
-                type="button"
-                onClick={() => void cancel2faChallenge()}
-                className="w-full min-h-[40px] py-2 px-4 rounded-xl border border-[var(--border-subtle)] text-xs font-semibold text-[var(--text-secondary)] hover:text-[var(--text-main)]"
-              >
-                Cancel &amp; Sign Out
-              </button>
+
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => void handleSendOrResendCode()}
+                  disabled={sendingCode || cooldownSecondsLeft > 0}
+                  className="min-h-[40px] py-2 px-3 rounded-xl border border-accent/45 bg-accent/10 text-xs font-semibold text-accent dark:text-accent-bright hover:bg-accent/20 inline-flex items-center justify-center gap-1.5 disabled:opacity-55 disabled:cursor-not-allowed"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${sendingCode ? 'animate-spin' : ''}`} />
+                  <span>
+                    {sendingCode
+                      ? 'Sending...'
+                      : cooldownSecondsLeft > 0
+                      ? `Resend (${cooldownSecondsLeft}s)`
+                      : 'Send / Resend Code'}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void cancelEmailVerification()}
+                  className="min-h-[40px] py-2 px-3 rounded-xl border border-[var(--border-subtle)] text-xs font-semibold text-[var(--text-secondary)] hover:text-[var(--text-main)]"
+                >
+                  Cancel &amp; Sign Out
+                </button>
+              </div>
+
+              {(emailOtpServiceConfigured === false ||
+                (error &&
+                  (error.toLowerCase().includes('not configured') ||
+                    error.toLowerCase().includes('unavailable')))) &&
+                pendingEmailVerification.reason === 'login-2fa' && (
+                  <button
+                    type="button"
+                    onClick={skipUnavailableEmail2fa}
+                    className="w-full min-h-[40px] py-2 px-3 rounded-xl border border-amber-500/45 bg-amber-500/10 text-xs font-semibold text-amber-600 dark:text-amber-300 hover:bg-amber-500/20"
+                  >
+                    Continue Without 2FA Code (Email Sender Not Configured Yet)
+                  </button>
+                )}
             </div>
           </form>
+        ) : pendingGoogleAdminPrompt ? (
+          <div className="space-y-4">
+            {demoUser && (
+              <div className="p-3.5 rounded-xl border border-emerald-500/35 bg-emerald-500/10 flex items-center gap-2.5">
+                <CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0" />
+                <div className="min-w-0">
+                  <p className="text-xs font-semibold text-[var(--text-main)] truncate">
+                    Signed in as {demoUser.name}
+                  </p>
+                  <p className="text-[11px] text-[var(--text-secondary)] truncate">
+                    {demoUser.email}
+                  </p>
+                </div>
+              </div>
+            )}
+
+            {googleAdminStep === 'ask' ? (
+              <div className="p-4 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-card)] space-y-3.5">
+                <div className="space-y-1">
+                  <p className="text-sm font-bold text-[var(--text-main)]">You Are Admin?</p>
+                  <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
+                    Choose <strong className="text-[var(--text-main)]">Yes</strong> if you have the
+                    6-digit Admin Access Code, or choose{' '}
+                    <strong className="text-[var(--text-main)]">No</strong> to skip and create a
+                    Customer Account.
+                  </p>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setGoogleAdminStep('code');
+                      setPostGoogleAdminError('');
+                    }}
+                    className="min-h-[42px] py-2.5 px-3 rounded-xl text-xs font-semibold cta-glow-red inline-flex items-center justify-center gap-1.5"
+                  >
+                    <ShieldCheck className="w-4 h-4 shrink-0" />
+                    <span>Yes, I am Admin</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setGoogleAdminStep('ask');
+                      setPostGoogleAdminCode('');
+                      setPostGoogleAdminError('');
+                      completeGoogleAdminPrompt('customer');
+                    }}
+                    className="min-h-[42px] py-2.5 px-3 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-input)] hover:border-accent text-xs font-semibold text-[var(--text-main)] inline-flex items-center justify-center gap-1.5 transition-colors"
+                  >
+                    <User className="w-4 h-4 shrink-0" />
+                    <span>No (Skip — Customer)</span>
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  if (postGoogleAdminLoading) return;
+                  const cleanCode = postGoogleAdminCode.trim();
+                  if (cleanCode.length === 0) {
+                    setPostGoogleAdminError(
+                      'No code entered. Click "Skip & Give Customer Account" below, or enter the 6-digit code.'
+                    );
+                    return;
+                  }
+                  setPostGoogleAdminError('');
+                  setPostGoogleAdminLoading(true);
+                  try {
+                    const res = await claimAdminAccessWithCode(cleanCode);
+                    if (!res.ok) {
+                      setPostGoogleAdminError(res.error || 'Invalid 6-digit admin access code.');
+                    } else {
+                      setGoogleAdminStep('ask');
+                      setPostGoogleAdminCode('');
+                      setPostGoogleAdminError('');
+                      completeGoogleAdminPrompt('admin');
+                    }
+                  } finally {
+                    setPostGoogleAdminLoading(false);
+                  }
+                }}
+                className="p-4 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-card)] space-y-3"
+                noValidate
+              >
+                <div className="space-y-1">
+                  <p className="text-xs font-bold text-[var(--text-main)]">
+                    Enter Admin Access Code
+                  </p>
+                  <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
+                    Enter your 6-digit code to activate an Admin Account, or skip to continue with a
+                    Customer Account.
+                  </p>
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="post-google-admin-code"
+                    className="block text-[11px] font-semibold text-[var(--text-secondary)] mb-1"
+                  >
+                    6-Digit Admin Access Code
+                  </label>
+                  <input
+                    id="post-google-admin-code"
+                    type="text"
+                    inputMode="numeric"
+                    autoComplete="one-time-code"
+                    maxLength={6}
+                    autoFocus
+                    value={postGoogleAdminCode}
+                    onChange={(e) => {
+                      setPostGoogleAdminCode(e.target.value.replace(/\D/g, '').slice(0, 6));
+                      if (postGoogleAdminError) setPostGoogleAdminError('');
+                    }}
+                    placeholder="Enter 6-digit code"
+                    className="w-full min-h-[42px] px-3.5 py-2 rounded-xl bg-[var(--bg-input)] border border-[var(--border-subtle)] text-center text-base font-mono-num tracking-[0.3em] text-[var(--text-main)] focus:outline-none focus:border-accent"
+                  />
+                </div>
+
+                {postGoogleAdminError && (
+                  <p className="text-xs font-medium text-rose-500 bg-rose-500/10 border border-rose-500/35 rounded-xl px-3 py-2">
+                    {postGoogleAdminError}
+                  </p>
+                )}
+
+                <div className="space-y-2 pt-0.5">
+                  {postGoogleAdminCode.trim().length > 0 ? (
+                    <button
+                      type="submit"
+                      disabled={postGoogleAdminLoading}
+                      className="w-full min-h-[42px] py-2.5 px-4 rounded-xl text-xs font-semibold cta-glow-red inline-flex items-center justify-center gap-1.5 disabled:opacity-60"
+                    >
+                      <ShieldCheck className="w-4 h-4" />
+                      <span>
+                        {postGoogleAdminLoading
+                          ? 'Verifying...'
+                          : 'Verify & Activate Admin Account'}
+                      </span>
+                    </button>
+                  ) : null}
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setGoogleAdminStep('ask');
+                      setPostGoogleAdminCode('');
+                      setPostGoogleAdminError('');
+                      completeGoogleAdminPrompt('customer');
+                    }}
+                    className={`w-full min-h-[42px] py-2.5 px-4 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors ${
+                      postGoogleAdminCode.trim().length === 0
+                        ? 'cta-glow-red'
+                        : 'border border-[var(--border-strong)] bg-[var(--bg-input)] text-[var(--text-main)] hover:border-accent'
+                    }`}
+                  >
+                    <ArrowRight className="w-3.5 h-3.5" />
+                    <span>Skip &amp; Give Customer Account</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setGoogleAdminStep('ask');
+                      setPostGoogleAdminCode('');
+                      setPostGoogleAdminError('');
+                    }}
+                    className="w-full text-center text-[11px] font-medium text-[var(--text-muted)] hover:text-[var(--text-main)] pt-1"
+                  >
+                    ← Back
+                  </button>
+                </div>
+              </form>
+            )}
+          </div>
         ) : isCustomerSignedIn && demoUser ? (
           <div className="space-y-4">
-            <div className="p-4 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-card)] space-y-2">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <p className="text-sm font-semibold text-[var(--text-main)]">{demoUser.name}</p>
-                {demoUser.studentClass && (
-                  <span className="px-2 py-0.5 rounded-md border border-accent/40 bg-accent/10 text-[11px] font-semibold text-accent dark:text-accent-bright">
-                    Class {demoUser.studentClass}
-                  </span>
-                )}
-              </div>
-              {demoUser.username && (
-                <p className="text-xs font-mono-num text-accent dark:text-accent-bright">
-                  @{demoUser.username}
-                </p>
-              )}
-              <p className="text-xs text-[var(--text-secondary)]">{demoUser.email}</p>
-              {demoUser.phone && (
-                <p className="text-xs font-mono-num text-[var(--text-secondary)]">
-                  Phone: {demoUser.phone}
-                </p>
-              )}
-              <div className="flex items-center gap-2 pt-1 text-xs text-[var(--text-muted)]">
-                <span>My orders: {orders.length}</span>
-                <span aria-hidden="true">·</span>
-                <span>Wishlist: {wishlist.length}</span>
-              </div>
+            {/* Customer Account Category Tabs: Your Info | Edit | 2FA | Admin Access */}
+            <div
+              className="grid grid-cols-2 sm:grid-cols-4 p-1 rounded-xl bg-[var(--bg-card)] border border-[var(--border-subtle)] gap-1"
+              role="tablist"
+              aria-label="Customer account sections"
+            >
+              <button
+                type="button"
+                role="tab"
+                aria-selected={accountTab === 'info'}
+                onClick={() => {
+                  setAccountTab('info');
+                  setError('');
+                  setProfileEditError('');
+                  setClaimAdminError('');
+                }}
+                className={`py-2 px-2 rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors ${
+                  accountTab === 'info'
+                    ? 'bg-accent text-[var(--accent-cta-text)]'
+                    : 'text-[var(--text-secondary)] hover:text-[var(--text-main)]'
+                }`}
+              >
+                <User className="w-3.5 h-3.5 shrink-0" />
+                <span>Your Info</span>
+              </button>
+
+              <button
+                type="button"
+                role="tab"
+                aria-selected={accountTab === 'edit'}
+                onClick={() => {
+                  const parts = (demoUser.name || '').trim().split(/\s+/);
+                  setEditFirstName(demoUser.firstName || parts[0] || '');
+                  setEditLastName(demoUser.lastName || parts.slice(1).join(' ') || '');
+                  setEditStudentClass(demoUser.studentClass || '5');
+                  setProfileEditError('');
+                  setClaimAdminError('');
+                  setError('');
+                  setAccountTab('edit');
+                }}
+                className={`py-2 px-2 rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors ${
+                  accountTab === 'edit'
+                    ? 'bg-accent text-[var(--accent-cta-text)]'
+                    : 'text-[var(--text-secondary)] hover:text-[var(--text-main)]'
+                }`}
+              >
+                <Pencil className="w-3.5 h-3.5 shrink-0" />
+                <span>Edit</span>
+              </button>
+
+              <button
+                type="button"
+                role="tab"
+                aria-selected={accountTab === '2fa'}
+                onClick={() => {
+                  setAccountTab('2fa');
+                  setError('');
+                  setProfileEditError('');
+                  setClaimAdminError('');
+                }}
+                className={`py-2 px-2 rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors ${
+                  accountTab === '2fa'
+                    ? 'bg-accent text-[var(--accent-cta-text)]'
+                    : 'text-[var(--text-secondary)] hover:text-[var(--text-main)]'
+                }`}
+              >
+                <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+                <span>2FA</span>
+              </button>
+
+              <button
+                type="button"
+                role="tab"
+                aria-selected={accountTab === 'admin'}
+                onClick={() => {
+                  setAccountTab('admin');
+                  setError('');
+                  setProfileEditError('');
+                  setClaimAdminError('');
+                }}
+                className={`py-2 px-2 rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors ${
+                  accountTab === 'admin'
+                    ? 'bg-accent text-[var(--accent-cta-text)]'
+                    : 'text-[var(--text-secondary)] hover:text-[var(--text-main)]'
+                }`}
+              >
+                <KeyRound className="w-3.5 h-3.5 shrink-0" />
+                <span>Admin Access</span>
+              </button>
             </div>
 
-            {/* Two-Factor Authentication (2FA) Card */}
-            <div className="p-4 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-card)] space-y-3">
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <KeyRound className="w-4 h-4 text-accent dark:text-accent-bright" />
-                  <span className="text-xs font-bold text-[var(--text-main)]">
-                    Two-Factor Authentication (2FA)
-                  </span>
-                </div>
-                <span
-                  className={`px-2 py-0.5 rounded-md text-[10px] font-semibold border ${
-                    is2faEnabled
-                      ? 'border-emerald-500/45 bg-emerald-500/15 text-emerald-500'
-                      : 'border-[var(--border-subtle)] bg-[var(--bg-secondary)] text-[var(--text-muted)]'
-                  }`}
-                >
-                  {is2faEnabled ? 'Enabled' : 'Off'}
-                </span>
-              </div>
-
-              {mfaDraft ? (
-                <form onSubmit={handleConfirmEnable2fa} className="space-y-3 pt-1" noValidate>
-                  <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
-                    1. Scan this QR code with Google Authenticator, Authy, or Microsoft
-                    Authenticator (or copy the key below).
-                  </p>
-
-                  {mfaQrDataUrl && (
-                    <div className="flex justify-center">
-                      <img
-                        src={mfaQrDataUrl}
-                        alt="2FA Authenticator QR Code"
-                        className="w-40 h-40 rounded-xl bg-white p-2 border border-[var(--border-subtle)]"
-                      />
-                    </div>
-                  )}
-
-                  <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-[var(--bg-input)] border border-[var(--border-subtle)]">
-                    <span className="text-[11px] font-mono-num text-[var(--text-main)] truncate select-all">
-                      {mfaDraft.secret}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => void handleCopyText(mfaDraft.secret, 'secret')}
-                      className="text-[11px] font-semibold text-accent dark:text-accent-bright inline-flex items-center gap-1 shrink-0"
-                    >
-                      {copiedSecret ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
-                      <span>{copiedSecret ? 'Copied' : 'Copy Key'}</span>
-                    </button>
-                  </div>
-
-                  <div className="space-y-1.5">
-                    <div className="flex items-center justify-between">
-                      <span className="text-[11px] font-semibold text-[var(--text-secondary)]">
-                        2. Save Backup Recovery Codes
-                      </span>
+            {accountTab === 'info' && (
+              <div className="p-4 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-card)] space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-sm font-semibold text-[var(--text-main)]">{demoUser.name}</p>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {isAdmin && (
                       <button
                         type="button"
-                        onClick={() =>
-                          void handleCopyText(mfaDraft.backupCodes.join('\n'), 'backup')
-                        }
-                        className="text-[11px] font-semibold text-accent dark:text-accent-bright inline-flex items-center gap-1"
+                        onClick={() => {
+                          setIsAuthModalOpen(false);
+                          setIsAdminModalOpen(true);
+                        }}
+                        className="px-2 py-0.5 rounded-md border border-accent/55 bg-accent/15 text-[11px] font-semibold text-accent dark:text-accent-bright inline-flex items-center gap-1 hover:bg-accent/25 transition-colors"
                       >
-                        {copiedBackupCodes ? (
-                          <Check className="w-3 h-3" />
-                        ) : (
-                          <Copy className="w-3 h-3" />
-                        )}
-                        <span>{copiedBackupCodes ? 'Copied' : 'Copy All'}</span>
+                        <ShieldCheck className="w-3 h-3" />
+                        <span>Admin Access</span>
                       </button>
+                    )}
+                    {demoUser.studentClass && (
+                      <span className="px-2 py-0.5 rounded-md border border-accent/40 bg-accent/10 text-[11px] font-semibold text-accent dark:text-accent-bright">
+                        Class {demoUser.studentClass}
+                      </span>
+                    )}
+                    <span
+                      className={`px-2 py-0.5 rounded-md border text-[11px] font-semibold inline-flex items-center gap-1 ${
+                        isEmailOtpVerified
+                          ? 'border-emerald-500/45 bg-emerald-500/15 text-emerald-500'
+                          : 'border-amber-500/45 bg-amber-500/15 text-amber-500'
+                      }`}
+                    >
+                      <CheckCircle2 className="w-3 h-3" />
+                      <span>{isEmailOtpVerified ? 'Email Verified' : 'Pending Verification'}</span>
+                    </span>
+                  </div>
+                </div>
+                {demoUser.username && (
+                  <p className="text-xs font-mono-num text-accent dark:text-accent-bright">
+                    @{demoUser.username}
+                  </p>
+                )}
+                <p className="text-xs text-[var(--text-secondary)]">{demoUser.email}</p>
+                {demoUser.phone && (
+                  <p className="text-xs font-mono-num text-[var(--text-secondary)]">
+                    Phone: {demoUser.phone}
+                  </p>
+                )}
+                <div className="flex items-center gap-2 pt-1 text-xs text-[var(--text-muted)]">
+                  <span>My orders: {orders.length}</span>
+                  <span aria-hidden="true">·</span>
+                  <span>Wishlist: {wishlist.length}</span>
+                </div>
+              </div>
+            )}
+
+            {accountTab === 'edit' && (
+              <div className="p-4 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-card)]">
+                <form
+                  onSubmit={async (e) => {
+                    e.preventDefault();
+                    if (savingProfile) return;
+                    setProfileEditError('');
+                    setSavingProfile(true);
+                    try {
+                      const res = await updateCustomerProfile({
+                        firstName: editFirstName,
+                        lastName: editLastName,
+                        studentClass: editStudentClass,
+                      });
+                      if (!res.ok) {
+                        setProfileEditError(res.error || 'Could not update profile.');
+                      } else {
+                        setAccountTab('info');
+                      }
+                    } finally {
+                      setSavingProfile(false);
+                    }
+                  }}
+                  className="space-y-3.5"
+                  noValidate
+                >
+                  <p className="text-xs font-bold text-[var(--text-main)]">
+                    Edit Name &amp; Class
+                  </p>
+
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <div>
+                      <label
+                        htmlFor="auth-edit-first-name"
+                        className="block text-[11px] font-semibold text-[var(--text-secondary)] mb-1"
+                      >
+                        First Name
+                      </label>
+                      <input
+                        id="auth-edit-first-name"
+                        type="text"
+                        required
+                        maxLength={60}
+                        value={editFirstName}
+                        onChange={(e) => {
+                          setEditFirstName(e.target.value);
+                          if (profileEditError) setProfileEditError('');
+                        }}
+                        placeholder="First name"
+                        className="w-full min-h-[40px] px-3 py-1.5 rounded-xl bg-[var(--bg-input)] border border-[var(--border-subtle)] text-xs text-[var(--text-main)] focus:outline-none focus:border-accent"
+                      />
                     </div>
-                    <div className="grid grid-cols-2 gap-1.5 p-2 rounded-lg bg-[var(--bg-input)] border border-[var(--border-subtle)]">
-                      {mfaDraft.backupCodes.map((bcode) => (
-                        <span
-                          key={bcode}
-                          className="text-[11px] font-mono-num text-center text-[var(--text-main)] select-all"
-                        >
-                          {bcode}
-                        </span>
-                      ))}
+                    <div>
+                      <label
+                        htmlFor="auth-edit-last-name"
+                        className="block text-[11px] font-semibold text-[var(--text-secondary)] mb-1"
+                      >
+                        Last Name
+                      </label>
+                      <input
+                        id="auth-edit-last-name"
+                        type="text"
+                        required
+                        maxLength={60}
+                        value={editLastName}
+                        onChange={(e) => {
+                          setEditLastName(e.target.value);
+                          if (profileEditError) setProfileEditError('');
+                        }}
+                        placeholder="Last name"
+                        className="w-full min-h-[40px] px-3 py-1.5 rounded-xl bg-[var(--bg-input)] border border-[var(--border-subtle)] text-xs text-[var(--text-main)] focus:outline-none focus:border-accent"
+                      />
                     </div>
                   </div>
 
                   <div>
-                    <label
-                      htmlFor="auth-2fa-enable-code"
-                      className="block text-xs font-medium text-[var(--text-secondary)] mb-1"
-                    >
-                      3. Enter 6-digit code from app to confirm *
-                    </label>
-                    <input
-                      id="auth-2fa-enable-code"
-                      type="text"
-                      inputMode="numeric"
-                      autoComplete="one-time-code"
-                      required
-                      value={mfaSetupCode}
-                      onChange={(e) => setMfaSetupCode(e.target.value)}
-                      placeholder="123456"
-                      className="w-full min-h-[40px] px-3 py-2 rounded-xl bg-[var(--bg-input)] border border-[var(--border-subtle)] text-center text-sm font-mono-num tracking-widest text-[var(--text-main)] focus:outline-none focus:border-accent"
-                    />
+                    <span className="block text-[11px] font-semibold text-[var(--text-secondary)] mb-1">
+                      Class
+                    </span>
+                    <div className="grid grid-cols-4 gap-2">
+                      {(['5', '6', '7', '8'] as StudentClassLevel[]).map((cls) => {
+                        const selected = editStudentClass === cls;
+                        return (
+                          <button
+                            key={cls}
+                            type="button"
+                            onClick={() => setEditStudentClass(cls)}
+                            className={`min-h-[38px] py-1.5 px-2 rounded-xl border text-xs font-semibold transition-all ${
+                              selected
+                                ? 'border-accent bg-accent text-[var(--accent-cta-text)] shadow-sm'
+                                : 'border-[var(--border-subtle)] bg-[var(--bg-input)] text-[var(--text-secondary)] hover:border-accent/60 hover:text-[var(--text-main)]'
+                            }`}
+                          >
+                            Class {cls}
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
 
-                  {error && (
-                    <p className="text-xs font-medium text-rose-500 bg-rose-500/10 border border-rose-500/35 rounded-xl px-3 py-2">
-                      {error}
+                  {profileEditError && (
+                    <p className="text-xs font-medium text-rose-500 bg-rose-500/10 border border-rose-500/35 rounded-xl px-3 py-1.5">
+                      {profileEditError}
                     </p>
                   )}
 
-                  <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="submit"
+                    disabled={savingProfile}
+                    className="w-full min-h-[40px] py-2 px-3 rounded-xl text-xs font-semibold cta-glow-red inline-flex items-center justify-center gap-1.5 disabled:opacity-60"
+                  >
+                    <Check className="w-3.5 h-3.5" />
+                    <span>{savingProfile ? 'Saving...' : 'Save Name & Class'}</span>
+                  </button>
+                </form>
+              </div>
+            )}
+
+            {accountTab === '2fa' && (
+              <div className="p-4 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-card)] space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <Mail className="w-4 h-4 text-accent dark:text-accent-bright" />
+                    <span className="text-xs font-bold text-[var(--text-main)]">
+                      Two-Factor Authentication (Gmail Code)
+                    </span>
+                  </div>
+                  <span
+                    className={`px-2 py-0.5 rounded-md text-[10px] font-semibold border ${
+                      is2faEnabled
+                        ? 'border-emerald-500/45 bg-emerald-500/15 text-emerald-500'
+                        : 'border-[var(--border-subtle)] bg-[var(--bg-secondary)] text-[var(--text-muted)]'
+                    }`}
+                  >
+                    {is2faEnabled ? 'Enabled' : 'Off'}
+                  </span>
+                </div>
+
+                {is2faEnabled ? (
+                  <div className="space-y-2.5">
+                    <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
+                      When signing in from a new browser session, a 6-digit verification code is sent
+                      to <strong className="text-[var(--text-main)]">{demoUser.email}</strong>.
+                    </p>
+                    {mfaDisableMode ? (
+                      <form onSubmit={handleConfirmDisable2fa} className="space-y-2.5" noValidate>
+                        {emailSendNotice && (
+                          <p className="text-[11px] font-medium text-emerald-500 bg-emerald-500/10 border border-emerald-500/35 rounded-lg px-2.5 py-1.5">
+                            {emailSendNotice}
+                          </p>
+                        )}
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[11px] text-[var(--text-secondary)]">
+                            Paste the 6-digit code sent to your Gmail:
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => void handlePasteCodeFromClipboard('disable')}
+                            className="text-[11px] font-semibold text-accent dark:text-accent-bright inline-flex items-center gap-1 hover:underline"
+                          >
+                            <ClipboardPaste className="w-3 h-3" />
+                            <span>Paste</span>
+                          </button>
+                        </div>
+                        <input
+                          type="text"
+                          inputMode="numeric"
+                          autoComplete="one-time-code"
+                          maxLength={6}
+                          value={mfaDisableCode}
+                          onChange={(e) =>
+                            setMfaDisableCode(e.target.value.replace(/\D/g, '').slice(0, 6))
+                          }
+                          onPaste={(e) => {
+                            const pasted = e.clipboardData
+                              .getData('text')
+                              .replace(/\D/g, '')
+                              .slice(0, 6);
+                            if (pasted) {
+                              e.preventDefault();
+                              setMfaDisableCode(pasted);
+                            }
+                          }}
+                          placeholder="6-digit code from Gmail"
+                          className="w-full min-h-[40px] px-3 py-1.5 rounded-xl bg-[var(--bg-input)] border border-[var(--border-subtle)] text-center text-sm font-mono-num tracking-[0.25em] text-[var(--text-main)] focus:outline-none focus:border-accent"
+                        />
+                        {error && (
+                          <p className="text-xs font-medium text-rose-500 bg-rose-500/10 border border-rose-500/35 rounded-xl px-3 py-2">
+                            {error}
+                          </p>
+                        )}
+                        <div className="flex items-center justify-between gap-2">
+                          <button
+                            type="button"
+                            onClick={() => void handleSendOrResendCode()}
+                            disabled={sendingCode || cooldownSecondsLeft > 0}
+                            className="text-[11px] font-semibold text-accent dark:text-accent-bright hover:underline disabled:opacity-50"
+                          >
+                            {sendingCode
+                              ? 'Sending...'
+                              : cooldownSecondsLeft > 0
+                              ? `Resend in ${cooldownSecondsLeft}s`
+                              : 'Resend Code'}
+                          </button>
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setMfaDisableMode(false);
+                                setMfaDisableCode('');
+                                setEmailSendNotice(null);
+                                setError('');
+                              }}
+                              className="py-1.5 px-3 rounded-xl border border-[var(--border-subtle)] text-xs font-semibold text-[var(--text-secondary)]"
+                            >
+                              Cancel
+                            </button>
+                            <button
+                              type="submit"
+                              disabled={loading || mfaDisableCode.length !== 6}
+                              className="py-1.5 px-3 rounded-xl bg-rose-500/15 border border-rose-500/45 text-xs font-semibold text-rose-500 disabled:opacity-60"
+                            >
+                              {loading ? 'Disabling...' : 'Confirm Disable'}
+                            </button>
+                          </div>
+                        </div>
+                      </form>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => void handleStartDisable2fa()}
+                        className="w-full py-2 px-3 rounded-xl border border-rose-500/35 text-xs font-semibold text-rose-500 hover:bg-rose-500/10 inline-flex items-center justify-center gap-1.5 transition-colors"
+                      >
+                        <ShieldOff className="w-3.5 h-3.5" />
+                        <span>Disable Email 2FA</span>
+                      </button>
+                    )}
+                  </div>
+                ) : (
+                  <div className="space-y-2.5">
+                    <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
+                      Add an extra layer of protection: require a 6-digit verification code sent to{' '}
+                      <strong className="text-[var(--text-main)]">{demoUser.email}</strong> on every
+                      new sign-in.
+                    </p>
+                    {emailOtpServiceConfigured === false && (
+                      <p className="text-[11px] font-medium text-amber-600 dark:text-amber-300 bg-amber-500/10 border border-amber-500/35 rounded-xl px-3 py-2">
+                        To send real Gmail inbox codes, add <strong>SMTP_USER</strong> and a 16-character
+                        Gmail App Password (<strong>SMTP_PASS</strong>) in Settings → Secrets.
+                      </p>
+                    )}
+                    {error && (
+                      <p className="text-xs font-medium text-rose-500 bg-rose-500/10 border border-rose-500/35 rounded-xl px-3 py-2">
+                        {error}
+                      </p>
+                    )}
                     <button
                       type="button"
-                      onClick={() => {
-                        setMfaDraft(null);
-                        setMfaSetupCode('');
-                        setError('');
-                      }}
-                      className="py-2 px-3 rounded-xl border border-[var(--border-subtle)] text-xs font-semibold text-[var(--text-secondary)]"
-                    >
-                      Cancel
-                    </button>
-                    <button
-                      type="submit"
                       disabled={loading}
-                      className="py-2 px-3 rounded-xl text-xs font-semibold text-[var(--accent-cta-text)] cta-glow-red disabled:opacity-60"
+                      onClick={() => void handleEnableEmail2fa()}
+                      className="w-full py-2 px-3 rounded-xl border border-accent/55 bg-accent/10 text-xs font-semibold text-accent dark:text-accent-bright hover:bg-accent/20 inline-flex items-center justify-center gap-1.5 transition-colors disabled:opacity-60"
                     >
-                      {loading ? 'Activating...' : 'Enable 2FA'}
+                      <ShieldCheck className="w-3.5 h-3.5" />
+                      <span>{loading ? 'Enabling...' : 'Enable Gmail 2FA on Sign-In'}</span>
                     </button>
                   </div>
-                </form>
-              ) : is2faEnabled ? (
-                <div className="space-y-2.5">
-                  <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
-                    Your account requires a 6-digit authenticator code whenever signing in from a
-                    new session. ({mfaBackupCodesRemaining} backup codes remaining)
-                  </p>
-                  {mfaDisableMode ? (
-                    <form onSubmit={handleConfirmDisable2fa} className="space-y-2.5" noValidate>
-                      <input
-                        type="text"
-                        autoComplete="one-time-code"
-                        value={mfaDisableCode}
-                        onChange={(e) => setMfaDisableCode(e.target.value)}
-                        placeholder="Enter 6-digit code or backup code"
-                        className="w-full min-h-[38px] px-3 py-1.5 rounded-xl bg-[var(--bg-input)] border border-[var(--border-subtle)] text-xs font-mono-num text-[var(--text-main)] focus:outline-none focus:border-accent"
-                      />
-                      {error && (
-                        <p className="text-xs font-medium text-rose-500 bg-rose-500/10 border border-rose-500/35 rounded-xl px-3 py-2">
-                          {error}
-                        </p>
-                      )}
-                      <div className="grid grid-cols-2 gap-2">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setMfaDisableMode(false);
-                            setMfaDisableCode('');
-                            setError('');
-                          }}
-                          className="py-2 px-3 rounded-xl border border-[var(--border-subtle)] text-xs font-semibold text-[var(--text-secondary)]"
-                        >
-                          Cancel
-                        </button>
-                        <button
-                          type="submit"
-                          disabled={loading}
-                          className="py-2 px-3 rounded-xl bg-rose-500/15 border border-rose-500/45 text-xs font-semibold text-rose-500 disabled:opacity-60"
-                        >
-                          {loading ? 'Disabling...' : 'Confirm Disable'}
-                        </button>
-                      </div>
-                    </form>
-                  ) : (
+                )}
+              </div>
+            )}
+
+            {accountTab === 'admin' && (
+              <div className="p-4 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-card)] space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <KeyRound className="w-4 h-4 text-accent dark:text-accent-bright" />
+                    <span className="text-xs font-bold text-[var(--text-main)]">
+                      Admin Access
+                    </span>
+                  </div>
+                  <span
+                    className={`px-2 py-0.5 rounded-md text-[10px] font-semibold border ${
+                      isAdmin
+                        ? 'border-emerald-500/45 bg-emerald-500/15 text-emerald-500'
+                        : 'border-[var(--border-subtle)] bg-[var(--bg-secondary)] text-[var(--text-muted)]'
+                    }`}
+                  >
+                    {isAdmin ? 'Unlocked' : 'Locked'}
+                  </span>
+                </div>
+
+                {isAdmin ? (
+                  <div className="space-y-3">
+                    <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
+                      Admin Access is active on your account. The Admin logo is now visible in the
+                      store header, and you can manage products, orders, and stock.
+                    </p>
                     <button
                       type="button"
                       onClick={() => {
-                        setError('');
-                        setMfaDisableMode(true);
+                        setIsAuthModalOpen(false);
+                        setIsAdminModalOpen(true);
                       }}
-                      className="w-full py-2 px-3 rounded-xl border border-rose-500/35 text-xs font-semibold text-rose-500 hover:bg-rose-500/10 inline-flex items-center justify-center gap-1.5 transition-colors"
+                      className="w-full min-h-[40px] py-2 px-3 rounded-xl text-xs font-semibold cta-glow-red inline-flex items-center justify-center gap-1.5"
                     >
-                      <ShieldOff className="w-3.5 h-3.5" />
-                      <span>Disable 2FA</span>
+                      <ShieldCheck className="w-3.5 h-3.5" />
+                      <span>Open Admin Control Panel</span>
                     </button>
-                  )}
-                </div>
-              ) : (
-                <div className="space-y-2.5">
-                  <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
-                    Add an extra layer of protection with an Authenticator app (Google
-                    Authenticator, Authy, or Microsoft Authenticator).
-                  </p>
-                  <button
-                    type="button"
-                    onClick={startMfaSetup}
-                    className="w-full py-2 px-3 rounded-xl border border-accent/55 bg-accent/10 text-xs font-semibold text-accent dark:text-accent-bright hover:bg-accent/20 inline-flex items-center justify-center gap-1.5 transition-colors"
+                  </div>
+                ) : (
+                  <form
+                    onSubmit={async (e) => {
+                      e.preventDefault();
+                      if (claimingAdmin) return;
+                      setClaimAdminError('');
+                      setClaimingAdmin(true);
+                      try {
+                        const res = await claimAdminAccessWithCode(claimAdminCodeInput);
+                        if (!res.ok) {
+                          setClaimAdminError(res.error || 'Could not verify admin access code.');
+                        } else {
+                          setClaimAdminCodeInput('');
+                        }
+                      } finally {
+                        setClaimingAdmin(false);
+                      }
+                    }}
+                    className="space-y-3"
+                    noValidate
                   >
-                    <ShieldCheck className="w-3.5 h-3.5" />
-                    <span>Set Up Two-Factor Authentication</span>
-                  </button>
-                </div>
-              )}
-            </div>
+                    <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
+                      Enter the 6-digit Admin Access Code to unlock Admin Access on this account.
+                    </p>
+                    <div>
+                      <label
+                        htmlFor="auth-account-admin-code"
+                        className="block text-[11px] font-semibold text-[var(--text-secondary)] mb-1"
+                      >
+                        6-Digit Admin Access Code
+                      </label>
+                      <input
+                        id="auth-account-admin-code"
+                        type="text"
+                        inputMode="numeric"
+                        autoComplete="one-time-code"
+                        maxLength={6}
+                        value={claimAdminCodeInput}
+                        onChange={(e) => {
+                          setClaimAdminCodeInput(e.target.value.replace(/\D/g, '').slice(0, 6));
+                          if (claimAdminError) setClaimAdminError('');
+                        }}
+                        placeholder="Enter 6-digit code"
+                        className="w-full min-h-[40px] px-3 py-1.5 rounded-xl bg-[var(--bg-input)] border border-[var(--border-subtle)] text-center text-sm font-mono-num tracking-[0.25em] text-[var(--text-main)] focus:outline-none focus:border-accent"
+                      />
+                    </div>
+
+                    {claimAdminError && (
+                      <p className="text-xs font-medium text-rose-500 bg-rose-500/10 border border-rose-500/35 rounded-xl px-3 py-1.5">
+                        {claimAdminError}
+                      </p>
+                    )}
+
+                    <button
+                      type="submit"
+                      disabled={claimingAdmin || claimAdminCodeInput.length !== 6}
+                      className="w-full min-h-[40px] py-2 px-3 rounded-xl text-xs font-semibold cta-glow-red inline-flex items-center justify-center gap-1.5 disabled:opacity-60"
+                    >
+                      <ShieldCheck className="w-3.5 h-3.5" />
+                      <span>{claimingAdmin ? 'Verifying...' : 'Unlock Admin Access'}</span>
+                    </button>
+                  </form>
+                )}
+              </div>
+            )}
 
             <div className="grid grid-cols-2 gap-2.5">
               <button
@@ -1242,6 +1870,7 @@ export const AuthModal: React.FC = () => {
                 onClick={() => {
                   setMode('login');
                   setError('');
+                  setGoogleError('');
                   setAccountConflict(null);
                 }}
                 className={`py-2 rounded-lg text-xs font-semibold transition-colors ${
@@ -1257,6 +1886,7 @@ export const AuthModal: React.FC = () => {
                 onClick={() => {
                   setMode('register');
                   setError('');
+                  setGoogleError('');
                   setAccountConflict(null);
                 }}
                 className={`py-2 rounded-lg text-xs font-semibold transition-colors ${
@@ -1586,20 +2216,82 @@ export const AuthModal: React.FC = () => {
                     </div>
                   </div>
 
-                  <label className="flex items-start gap-2.5 p-2.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-card)] cursor-pointer hover:border-accent/50 transition-colors">
-                    <input
-                      type="checkbox"
-                      checked={setup2faAfterRegister}
-                      onChange={(e) => setSetup2faAfterRegister(e.target.checked)}
-                      className="mt-0.5 w-4 h-4 accent-[var(--accent)] rounded"
-                    />
-                    <span className="text-xs text-[var(--text-secondary)] leading-snug">
-                      <span className="font-semibold text-[var(--text-main)] block">
-                        Enable Two-Factor Authentication (2FA)
-                      </span>
-                      Set up an Authenticator app QR code immediately after creating your account.
-                    </span>
-                  </label>
+                  <div className="space-y-2.5">
+                    <label
+                      htmlFor="auth-reg-is-admin"
+                      className={`liquid-glass-toggle-card flex items-center justify-between gap-3 px-3.5 py-2.5 cursor-pointer select-none ${
+                        isAdminSignupChecked ? 'liquid-glass-toggle-card-active' : ''
+                      }`}
+                    >
+                      <div className="flex items-center gap-2.5">
+                        <input
+                          id="auth-reg-is-admin"
+                          type="checkbox"
+                          checked={isAdminSignupChecked}
+                          onChange={(e) => {
+                            const nextChecked = e.target.checked;
+                            setIsAdminSignupChecked(nextChecked);
+                            if (!nextChecked) {
+                              setAdminCode('');
+                              if (error) setError('');
+                            }
+                          }}
+                          className="sr-only"
+                        />
+                        <span
+                          aria-hidden="true"
+                          className={`w-5 h-5 rounded-md border flex items-center justify-center transition-all ${
+                            isAdminSignupChecked
+                              ? 'border-accent bg-accent text-[var(--accent-cta-text)] shadow-[0_0_12px_rgba(var(--accent-rgb),0.45)]'
+                              : 'border-black/25 dark:border-white/30 bg-white/55 dark:bg-white/10 text-transparent'
+                          }`}
+                        >
+                          <Check className="w-3.5 h-3.5 stroke-[3]" />
+                        </span>
+                        <span className="text-xs font-semibold text-[var(--text-main)]">
+                          You Are Admin?
+                        </span>
+                      </div>
+                      <ShieldCheck
+                        className={`w-4 h-4 transition-colors ${
+                          isAdminSignupChecked
+                            ? 'text-accent dark:text-accent-bright'
+                            : 'text-[var(--text-muted)]'
+                        }`}
+                      />
+                    </label>
+
+                    {isAdminSignupChecked && (
+                      <div className="animate-modal-in pt-0.5">
+                        <div className="flex items-center justify-between gap-2 mb-1">
+                          <label
+                            htmlFor="auth-reg-admin-code"
+                            className="block text-xs font-medium text-[var(--text-secondary)]"
+                          >
+                            Admin Access Code{' '}
+                            <span className="text-[var(--text-muted)]">(Optional)</span>
+                          </label>
+                          <span className="text-[11px] font-mono-num text-[var(--text-muted)]">
+                            6 digits
+                          </span>
+                        </div>
+                        <input
+                          id="auth-reg-admin-code"
+                          type="text"
+                          inputMode="numeric"
+                          autoComplete="off"
+                          maxLength={6}
+                          value={adminCode}
+                          onChange={(e) => {
+                            setAdminCode(e.target.value.replace(/\D/g, '').slice(0, 6));
+                            if (error) setError('');
+                          }}
+                          placeholder="Code"
+                          className="w-full min-h-[40px] px-3.5 py-2 rounded-xl bg-[var(--bg-input)] border border-[var(--border-subtle)] text-sm font-mono-num tracking-[0.2em] text-[var(--text-main)] focus:outline-none focus:border-accent"
+                        />
+                      </div>
+                    )}
+                  </div>
 
                   {activeConflictBanner ? (
                     <div
@@ -1650,15 +2342,23 @@ export const AuthModal: React.FC = () => {
                   <div className="h-px flex-1 bg-[var(--border-subtle)]" />
                 </div>
 
-                <button
-                  type="button"
-                  onClick={() => void handleGoogleAuth()}
-                  disabled={loading || googleLoading}
-                  className="w-full min-h-[44px] py-2.5 px-4 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-card)] hover:border-accent text-sm font-semibold text-[var(--text-main)] inline-flex items-center justify-center gap-2.5 transition-colors disabled:opacity-60"
-                >
-                  <GoogleMark />
-                  <span>{googleLoading ? 'Connecting Google...' : 'Sign Up with Google'}</span>
-                </button>
+                <div className="space-y-2.5">
+                  {googleError && (
+                    <p className="text-xs font-medium text-rose-500 bg-rose-500/10 border border-rose-500/35 rounded-xl px-3 py-2">
+                      {googleError}
+                    </p>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() => void handleGoogleAuth()}
+                    disabled={loading || googleLoading}
+                    className="w-full min-h-[44px] py-2.5 px-4 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-card)] hover:border-accent text-sm font-semibold text-[var(--text-main)] inline-flex items-center justify-center gap-2.5 transition-colors disabled:opacity-60"
+                  >
+                    <GoogleMark />
+                    <span>{googleLoading ? 'Connecting Google...' : 'Sign Up with Google'}</span>
+                  </button>
+                </div>
               </div>
             )}
           </>

@@ -39,9 +39,7 @@ export const auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
 
-export const ADMIN_ALLOWED_EMAILS = [
-  'a.b.tanvirul808@gmail.com',
-];
+export const ADMIN_ALLOWED_EMAILS: string[] = [];
 
 export function isAuthorizedAdminEmail(email?: string | null): boolean {
   if (!email) return false;
