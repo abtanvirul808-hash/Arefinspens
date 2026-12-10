@@ -8,6 +8,7 @@ import {
   Eye,
   EyeOff,
   KeyRound,
+  Lock,
   LogOut,
   Mail,
   Minus,
@@ -598,6 +599,9 @@ export const AuthModal: React.FC = () => {
     checkUsernameAvailability,
     loginCustomerWithGoogle,
     updateCustomerProfile,
+    hasPasswordAuth,
+    isGoogleAuthUser,
+    addPasswordToGoogleAccount,
     logoutDemoUser,
     isAdmin,
     claimAdminAccessWithCode,
@@ -672,6 +676,12 @@ export const AuthModal: React.FC = () => {
   const [claimAdminCodeInput, setClaimAdminCodeInput] = useState('');
   const [claimingAdmin, setClaimingAdmin] = useState(false);
   const [claimAdminError, setClaimAdminError] = useState('');
+  const [showAddPasswordForm, setShowAddPasswordForm] = useState(false);
+  const [googleNewPassword, setGoogleNewPassword] = useState('');
+  const [googleConfirmPassword, setGoogleConfirmPassword] = useState('');
+  const [showGoogleNewPassword, setShowGoogleNewPassword] = useState(false);
+  const [savingGooglePassword, setSavingGooglePassword] = useState(false);
+  const [addPasswordError, setAddPasswordError] = useState('');
 
   useEffect(() => {
     const syncRemaining = () => {
@@ -706,6 +716,11 @@ export const AuthModal: React.FC = () => {
     setProfileEditError('');
     setClaimAdminCodeInput('');
     setClaimAdminError('');
+    setShowAddPasswordForm(false);
+    setGoogleNewPassword('');
+    setGoogleConfirmPassword('');
+    setShowGoogleNewPassword(false);
+    setAddPasswordError('');
     setEmailSendNotice(null);
     setError('');
     setGoogleError('');
@@ -901,6 +916,34 @@ export const AuthModal: React.FC = () => {
     }
   };
 
+  const handleAddPasswordSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (savingGooglePassword) return;
+    setAddPasswordError('');
+    if (googleNewPassword.length < 6) {
+      setAddPasswordError('Password must be at least 6 characters long.');
+      return;
+    }
+    if (googleNewPassword !== googleConfirmPassword) {
+      setAddPasswordError('Passwords do not match. Please re-enter the same password.');
+      return;
+    }
+    setSavingGooglePassword(true);
+    try {
+      const res = await addPasswordToGoogleAccount(googleNewPassword);
+      if (!res.ok) {
+        setAddPasswordError(res.error || 'Could not add password right now.');
+      } else {
+        setShowAddPasswordForm(false);
+        setGoogleNewPassword('');
+        setGoogleConfirmPassword('');
+        setShowGoogleNewPassword(false);
+      }
+    } finally {
+      setSavingGooglePassword(false);
+    }
+  };
+
   const handlePasteCodeFromClipboard = async (target: 'verify' | 'disable') => {
     try {
       const clipText = await navigator.clipboard.readText();
@@ -1041,6 +1084,9 @@ export const AuthModal: React.FC = () => {
                   {pendingEmailVerification.email}
                 </strong>
                 , and paste it below to verify your email.
+                {pendingEmailVerification.reason === 'verify-email' && (
+                  <> If you cannot verify your email, cancelling will delete this unverified account.</>
+                )}
               </p>
             </div>
 
@@ -1124,9 +1170,15 @@ export const AuthModal: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => void cancelEmailVerification()}
-                  className="min-h-[40px] py-2 px-3 rounded-xl border border-[var(--border-subtle)] text-xs font-semibold text-[var(--text-secondary)] hover:text-[var(--text-main)]"
+                  className={`min-h-[40px] py-2 px-3 rounded-xl border text-xs font-semibold transition-colors ${
+                    pendingEmailVerification.reason === 'verify-email'
+                      ? 'border-rose-500/40 bg-rose-500/10 text-rose-500 hover:bg-rose-500/15'
+                      : 'border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-main)]'
+                  }`}
                 >
-                  Cancel &amp; Sign Out
+                  {pendingEmailVerification.reason === 'verify-email'
+                    ? "Can't Verify? Delete Account"
+                    : 'Cancel & Sign Out'}
                 </button>
               </div>
 
@@ -1464,6 +1516,144 @@ export const AuthModal: React.FC = () => {
                   <span aria-hidden="true">·</span>
                   <span>Wishlist: {wishlist.length}</span>
                 </div>
+
+                {hasPasswordAuth ? (
+                  <div className="pt-2.5 border-t border-[var(--border-subtle)] flex items-center justify-between gap-2">
+                    <span className="text-[11px] text-[var(--text-secondary)] inline-flex items-center gap-1.5">
+                      <Lock className="w-3.5 h-3.5 text-emerald-500" />
+                      <span>Password Sign-In</span>
+                    </span>
+                    <span className="px-2 py-0.5 rounded-md border border-emerald-500/45 bg-emerald-500/15 text-[10px] font-semibold text-emerald-500">
+                      Enabled
+                    </span>
+                  </div>
+                ) : (isGoogleAuthUser || !hasPasswordAuth) ? (
+                  <div className="pt-2.5 border-t border-[var(--border-subtle)] space-y-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <p className="text-xs font-semibold text-[var(--text-main)] inline-flex items-center gap-1.5">
+                          <Lock className="w-3.5 h-3.5 text-accent dark:text-accent-bright shrink-0" />
+                          <span>Add Account Password</span>
+                        </p>
+                        <p className="text-[11px] text-[var(--text-secondary)]">
+                          Signed in with Google — add a password to also sign in with email.
+                        </p>
+                      </div>
+                      {!showAddPasswordForm && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setShowAddPasswordForm(true);
+                            setAddPasswordError('');
+                            setGoogleNewPassword('');
+                            setGoogleConfirmPassword('');
+                          }}
+                          className="shrink-0 py-1.5 px-3 rounded-lg border border-accent/55 bg-accent/10 text-[11px] font-semibold text-accent dark:text-accent-bright hover:bg-accent/20 transition-colors"
+                        >
+                          Add Password
+                        </button>
+                      )}
+                    </div>
+
+                    {showAddPasswordForm && (
+                      <form onSubmit={handleAddPasswordSubmit} className="space-y-2.5" noValidate>
+                        <div>
+                          <label
+                            htmlFor="profile-google-new-password"
+                            className="block text-[11px] font-semibold text-[var(--text-secondary)] mb-1"
+                          >
+                            New Password * (min 6 chars)
+                          </label>
+                          <div className="relative">
+                            <input
+                              id="profile-google-new-password"
+                              type={showGoogleNewPassword ? 'text' : 'password'}
+                              autoComplete="new-password"
+                              required
+                              minLength={6}
+                              value={googleNewPassword}
+                              onChange={(e) => {
+                                setGoogleNewPassword(e.target.value);
+                                if (addPasswordError) setAddPasswordError('');
+                              }}
+                              placeholder="Create a password"
+                              className="w-full min-h-[38px] pl-3 pr-9 py-1.5 rounded-xl bg-[var(--bg-input)] border border-[var(--border-subtle)] text-xs text-[var(--text-main)] focus:outline-none focus:border-accent"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => setShowGoogleNewPassword((prev) => !prev)}
+                              className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-[var(--text-muted)] hover:text-[var(--text-main)]"
+                              aria-label={showGoogleNewPassword ? 'Hide password' : 'Show password'}
+                            >
+                              {showGoogleNewPassword ? (
+                                <EyeOff className="w-3.5 h-3.5" />
+                              ) : (
+                                <Eye className="w-3.5 h-3.5" />
+                              )}
+                            </button>
+                          </div>
+                        </div>
+
+                        <div>
+                          <label
+                            htmlFor="profile-google-confirm-password"
+                            className="block text-[11px] font-semibold text-[var(--text-secondary)] mb-1"
+                          >
+                            Confirm Password *
+                          </label>
+                          <input
+                            id="profile-google-confirm-password"
+                            type={showGoogleNewPassword ? 'text' : 'password'}
+                            autoComplete="new-password"
+                            required
+                            minLength={6}
+                            value={googleConfirmPassword}
+                            onChange={(e) => {
+                              setGoogleConfirmPassword(e.target.value);
+                              if (addPasswordError) setAddPasswordError('');
+                            }}
+                            placeholder="Re-enter password"
+                            className={`w-full min-h-[38px] px-3 py-1.5 rounded-xl bg-[var(--bg-input)] border text-xs text-[var(--text-main)] focus:outline-none ${
+                              googleConfirmPassword.length > 0 &&
+                              googleConfirmPassword !== googleNewPassword
+                                ? 'border-rose-500 focus:border-rose-500'
+                                : 'border-[var(--border-subtle)] focus:border-accent'
+                            }`}
+                          />
+                        </div>
+
+                        {addPasswordError && (
+                          <p className="text-xs font-medium text-rose-500 bg-rose-500/10 border border-rose-500/35 rounded-xl px-3 py-1.5">
+                            {addPasswordError}
+                          </p>
+                        )}
+
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="submit"
+                            disabled={savingGooglePassword}
+                            className="flex-1 min-h-[38px] py-1.5 px-3 rounded-xl text-xs font-semibold cta-glow-red inline-flex items-center justify-center gap-1.5 disabled:opacity-60"
+                          >
+                            <Check className="w-3.5 h-3.5" />
+                            <span>{savingGooglePassword ? 'Saving...' : 'Save Password'}</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setShowAddPasswordForm(false);
+                              setGoogleNewPassword('');
+                              setGoogleConfirmPassword('');
+                              setAddPasswordError('');
+                            }}
+                            className="min-h-[38px] py-1.5 px-3 rounded-xl border border-[var(--border-subtle)] text-xs font-semibold text-[var(--text-secondary)] hover:text-[var(--text-main)]"
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      </form>
+                    )}
+                  </div>
+                ) : null}
               </div>
             )}
 
@@ -1582,6 +1772,94 @@ export const AuthModal: React.FC = () => {
                     <span>{savingProfile ? 'Saving...' : 'Save Name & Class'}</span>
                   </button>
                 </form>
+
+                {!hasPasswordAuth && (
+                  <div className="mt-4 pt-4 border-t border-[var(--border-subtle)] space-y-2.5">
+                    <p className="text-xs font-bold text-[var(--text-main)] inline-flex items-center gap-1.5">
+                      <Lock className="w-3.5 h-3.5 text-accent dark:text-accent-bright" />
+                      <span>Add Password for Email Sign-In</span>
+                    </p>
+                    <p className="text-[11px] text-[var(--text-secondary)]">
+                      You signed in with Google. Set a password so you can also sign in with your
+                      email address and password.
+                    </p>
+                    <form onSubmit={handleAddPasswordSubmit} className="space-y-2.5" noValidate>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                        <div>
+                          <label
+                            htmlFor="edit-google-new-password"
+                            className="block text-[11px] font-semibold text-[var(--text-secondary)] mb-1"
+                          >
+                            New Password *
+                          </label>
+                          <div className="relative">
+                            <input
+                              id="edit-google-new-password"
+                              type={showGoogleNewPassword ? 'text' : 'password'}
+                              autoComplete="new-password"
+                              required
+                              minLength={6}
+                              value={googleNewPassword}
+                              onChange={(e) => {
+                                setGoogleNewPassword(e.target.value);
+                                if (addPasswordError) setAddPasswordError('');
+                              }}
+                              placeholder="Min 6 characters"
+                              className="w-full min-h-[38px] pl-3 pr-9 py-1.5 rounded-xl bg-[var(--bg-input)] border border-[var(--border-subtle)] text-xs text-[var(--text-main)] focus:outline-none focus:border-accent"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => setShowGoogleNewPassword((prev) => !prev)}
+                              className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-[var(--text-muted)] hover:text-[var(--text-main)]"
+                              aria-label={showGoogleNewPassword ? 'Hide password' : 'Show password'}
+                            >
+                              {showGoogleNewPassword ? (
+                                <EyeOff className="w-3.5 h-3.5" />
+                              ) : (
+                                <Eye className="w-3.5 h-3.5" />
+                              )}
+                            </button>
+                          </div>
+                        </div>
+                        <div>
+                          <label
+                            htmlFor="edit-google-confirm-password"
+                            className="block text-[11px] font-semibold text-[var(--text-secondary)] mb-1"
+                          >
+                            Confirm Password *
+                          </label>
+                          <input
+                            id="edit-google-confirm-password"
+                            type={showGoogleNewPassword ? 'text' : 'password'}
+                            autoComplete="new-password"
+                            required
+                            minLength={6}
+                            value={googleConfirmPassword}
+                            onChange={(e) => {
+                              setGoogleConfirmPassword(e.target.value);
+                              if (addPasswordError) setAddPasswordError('');
+                            }}
+                            placeholder="Re-enter password"
+                            className="w-full min-h-[38px] px-3 py-1.5 rounded-xl bg-[var(--bg-input)] border border-[var(--border-subtle)] text-xs text-[var(--text-main)] focus:outline-none focus:border-accent"
+                          />
+                        </div>
+                      </div>
+                      {addPasswordError && (
+                        <p className="text-xs font-medium text-rose-500 bg-rose-500/10 border border-rose-500/35 rounded-xl px-3 py-1.5">
+                          {addPasswordError}
+                        </p>
+                      )}
+                      <button
+                        type="submit"
+                        disabled={savingGooglePassword}
+                        className="w-full min-h-[38px] py-2 px-3 rounded-xl border border-accent/55 bg-accent/10 text-xs font-semibold text-accent dark:text-accent-bright hover:bg-accent/20 inline-flex items-center justify-center gap-1.5 transition-colors disabled:opacity-60"
+                      >
+                        <Lock className="w-3.5 h-3.5" />
+                        <span>{savingGooglePassword ? 'Adding Password...' : 'Add Password'}</span>
+                      </button>
+                    </form>
+                  </div>
+                )}
               </div>
             )}
 
@@ -1715,7 +1993,8 @@ export const AuthModal: React.FC = () => {
                     {emailOtpServiceConfigured === false && (
                       <p className="text-[11px] font-medium text-amber-600 dark:text-amber-300 bg-amber-500/10 border border-amber-500/35 rounded-xl px-3 py-2">
                         To send real Gmail inbox codes, add <strong>SMTP_USER</strong> and a 16-character
-                        Gmail App Password (<strong>SMTP_PASS</strong>) in Settings → Secrets.
+                        Gmail App Password (<strong>SMTP_PASS</strong>) in Settings → Secrets or
+                        Vercel Environment Variables.
                       </p>
                     )}
                     {error && (

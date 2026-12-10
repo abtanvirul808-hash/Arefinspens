@@ -1294,6 +1294,15 @@ export const AdminModal: React.FC = () => {
               </div>
             )}
 
+            {isFirebaseAdmin &&
+              adminCodeStatus.source === 'env' &&
+              adminCodeStatus.envFormatValid === false && (
+                <div className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-3.5 py-2.5 text-[11px] text-rose-500 font-medium shrink-0">
+                  ADMIN_ACCESS_CODE in Settings → Secrets is not a valid 6-digit number. Update it
+                  to an exact 6-digit numeric code (no letters, quotes, or symbols).
+                </div>
+              )}
+
             {isFirebaseAdmin && adminCodeStatus.source === 'none' && (
               <form
                 onSubmit={async (e) => {

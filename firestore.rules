@@ -362,7 +362,10 @@ service cloud.firestore {
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time &&
         (!('username' in existing()) || incoming().username == existing().username);
-      allow delete: if isValidId(uid) && isAdmin();
+      allow delete: if isValidId(uid) && (
+        isAdmin() ||
+        (isCustomer() && request.auth.uid == uid)
+      );
     }
 
     // Unique username index (direct get only; collection listing blocked to prevent enumeration)
@@ -377,7 +380,10 @@ service cloud.firestore {
         incoming().email.lower() == request.auth.token.email.lower() &&
         incoming().createdAt == request.time;
       allow update: if false;
-      allow delete: if isValidUsernameId(usernameId) && isAdmin();
+      allow delete: if isValidUsernameId(usernameId) && (
+        isAdmin() ||
+        (isCustomer() && existing().uid == request.auth.uid)
+      );
     }
 
     // Owner-only Email 2FA preference (never readable by other users or listable)

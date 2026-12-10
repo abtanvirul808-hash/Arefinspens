@@ -1,7 +1,10 @@
 import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import {
   createUserWithEmailAndPassword,
+  EmailAuthProvider,
+  linkWithCredential,
   onAuthStateChanged,
+  reauthenticateWithPopup,
   signInWithEmailAndPassword,
   signInWithPopup,
   signOut,
@@ -231,6 +234,9 @@ interface StoreContextValue {
     lastName: string;
     studentClass: StudentClassLevel;
   }) => Promise<AuthActionResult>;
+  hasPasswordAuth: boolean;
+  isGoogleAuthUser: boolean;
+  addPasswordToGoogleAccount: (password: string) => Promise<AuthActionResult>;
   logoutDemoUser: () => Promise<void>;
   is2faEnabled: boolean;
   isEmailOtpVerified: boolean;
@@ -247,7 +253,7 @@ interface StoreContextValue {
   isAdmin: boolean;
   isFirebaseAdmin: boolean;
   adminEmail: string | null;
-  adminCodeStatus: { configured: boolean; source: 'env' | 'claimed' | 'none' };
+  adminCodeStatus: { configured: boolean; source: 'env' | 'claimed' | 'none'; envFormatValid?: boolean };
   setupSignupAdminCode: (code: string) => Promise<AuthActionResult>;
   claimAdminAccessWithCode: (code: string) => Promise<AuthActionResult>;
   pendingGoogleAdminPrompt: boolean;
@@ -687,11 +693,14 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const [isLocalAdmin, setIsLocalAdmin] = useState<boolean>(false);
   const [isServerAdmin, setIsServerAdmin] = useState<boolean>(false);
   const [pendingGoogleAdminPrompt, setPendingGoogleAdminPrompt] = useState<boolean>(false);
+  const [linkedProviderIds, setLinkedProviderIds] = useState<string[]>([]);
+  const [emailOtpChallengeToken, setEmailOtpChallengeToken] = useState<string | null>(null);
   const [emailOtpServiceConfigured, setEmailOtpServiceConfigured] = useState<boolean | null>(null);
   const [adminCodeStatus, setAdminCodeStatus] = useState<{
     configured: boolean;
     source: 'env' | 'claimed' | 'none';
-  }>({ configured: false, source: 'none' });
+    envFormatValid?: boolean;
+  }>({ configured: false, source: 'none', envFormatValid: true });
 
   const isFirebaseAdmin = Boolean(
     firebaseUser &&
@@ -744,6 +753,14 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     };
   }, [isCustomerSignedIn, firebaseUser, cloudUserProfile, savedPhonesByUid, isAdmin]);
 
+  const hasPasswordAuth =
+    linkedProviderIds.includes('password') ||
+    Boolean(firebaseUser?.providerData?.some((p) => p.providerId === 'password'));
+  const isGoogleAuthUser =
+    linkedProviderIds.includes('google.com') ||
+    Boolean(firebaseUser?.providerData?.some((p) => p.providerId === 'google.com')) ||
+    demoUser?.authProvider === 'google';
+
   const [isCartDrawerOpen, setIsCartDrawerOpen] = useState(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
@@ -758,10 +775,12 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       const data = (await resp.json().catch(() => ({}))) as {
         configured?: boolean;
         source?: 'env' | 'claimed' | 'none';
+        envFormatValid?: boolean;
       };
       setAdminCodeStatus({
         configured: Boolean(data.configured),
         source: data.source === 'env' || data.source === 'claimed' ? data.source : 'none',
+        envFormatValid: data.envFormatValid !== false,
       });
     } catch {
       // Ignore transient network errors
@@ -812,15 +831,16 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   };
 
   useEffect(() => {
-    if (isAdminModalOpen) {
+    if (isAdminModalOpen || isAuthModalOpen) {
       void refreshAdminCodeStatus();
     }
-  }, [isAdminModalOpen]);
+  }, [isAdminModalOpen, isAuthModalOpen]);
 
   // Firebase Auth listener + /admins/{uid} role verification + /users/{uid} & /userMfa/{uid} sync
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, async (user) => {
       setFirebaseUser(user);
+      setLinkedProviderIds(user ? user.providerData.map((p) => p.providerId) : []);
       if (googleAuthInProgressRef.current) {
         if (user && !user.isAnonymous && user.email) {
           void syncServerAdminSession(user);
@@ -3116,7 +3136,9 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           'Content-Type': 'application/json',
           Authorization: `Bearer ${idToken}`,
         },
-        body: JSON.stringify({}),
+        body: JSON.stringify({
+          challengeToken: emailOtpChallengeToken || undefined,
+        }),
       });
       const contentType = resp.headers.get('content-type') || '';
       if (!contentType.includes('application/json')) {
@@ -3126,13 +3148,14 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           code: 'EMAIL_SERVICE_UNAVAILABLE',
           emailSent: false,
           error:
-            'Gmail code sender is not configured yet (add SMTP_USER and Gmail App Password SMTP_PASS in Settings → Secrets, or run on the app server).',
+            'Gmail code sender is not configured yet (add SMTP_USER and Gmail App Password SMTP_PASS in Settings → Secrets or Vercel Environment Variables).',
         };
       }
       const data = (await resp.json().catch(() => ({}))) as {
         ok?: boolean;
         code?: string;
         error?: string;
+        challengeToken?: string;
         cooldownSeconds?: number;
         retryAfterSec?: number;
       };
@@ -3154,6 +3177,9 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         };
       }
 
+      if (typeof data.challengeToken === 'string' && data.challengeToken) {
+        setEmailOtpChallengeToken(data.challengeToken);
+      }
       setEmailOtpServiceConfigured(true);
       const cooldownSeconds =
         typeof data.cooldownSeconds === 'number' ? data.cooldownSeconds : 60;
@@ -3469,16 +3495,25 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       setIsAuthModalOpen(true);
 
       const otpSendRes = await sendEmailOtpForUser(cred.user);
-      if (otpSendRes.ok) {
-        showToast(`Verification code sent to ${email}`);
+      if (!otpSendRes.ok) {
+        await deleteUnverifiedUserAccount(cred.user, usernameLower);
+        setIsAuthModalOpen(true);
+        return {
+          ok: false,
+          code: otpSendRes.code,
+          emailSent: false,
+          error:
+            otpSendRes.error ||
+            'Could not send the verification email, so the unverified account was deleted. Please try again.',
+        };
       }
+      showToast(`Verification code sent to ${email}`);
       return {
         ok: true,
         requiresEmailCode: true,
-        emailSent: Boolean(otpSendRes.ok),
+        emailSent: true,
         code: otpSendRes.code,
         cooldownSeconds: otpSendRes.cooldownSeconds,
-        error: otpSendRes.ok ? undefined : otpSendRes.error,
       };
     } catch (err) {
       const rawMsg = err instanceof Error ? err.message : String(err || '');
@@ -3873,18 +3908,46 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           'Content-Type': 'application/json',
           Authorization: `Bearer ${idToken}`,
         },
-        body: JSON.stringify({ code: digits }),
+        body: JSON.stringify({
+          code: digits,
+          challengeToken: emailOtpChallengeToken || undefined,
+        }),
       });
       const data = (await resp.json().catch(() => ({}))) as {
         ok?: boolean;
         error?: string;
+        nextChallengeToken?: string;
+        attemptsExhausted?: boolean;
       };
       if (!resp.ok || !data.ok) {
+        if (
+          (data.attemptsExhausted || resp.status === 429) &&
+          pendingEmailVerification?.reason === 'verify-email'
+        ) {
+          await deleteUnverifiedUserAccount(targetUser);
+          setIsAuthModalOpen(false);
+          showToast('Verification failed — unverified account deleted');
+          return {
+            ok: false,
+            error:
+              'Email verification failed after too many attempts, so the unverified account has been deleted. Please register again.',
+          };
+        }
+        if (typeof data.nextChallengeToken === 'string' && data.nextChallengeToken) {
+          setEmailOtpChallengeToken(data.nextChallengeToken);
+        } else if (resp.status === 429 || resp.status === 400) {
+          // Clear expired/exhausted token if server didn't provide a rotation
+          if (!data.nextChallengeToken) {
+            setEmailOtpChallengeToken(null);
+          }
+        }
         return {
           ok: false,
           error: data.error || 'Invalid or expired verification code. Please try again.',
         };
       }
+
+      setEmailOtpChallengeToken(null);
 
       try {
         const userRef = doc(db, 'users', targetUser.uid);
@@ -3979,19 +4042,27 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           'Content-Type': 'application/json',
           Authorization: `Bearer ${idToken}`,
         },
-        body: JSON.stringify({ code: digits }),
+        body: JSON.stringify({
+          code: digits,
+          challengeToken: emailOtpChallengeToken || undefined,
+        }),
       });
       const data = (await resp.json().catch(() => ({}))) as {
         ok?: boolean;
         error?: string;
+        nextChallengeToken?: string;
       };
       if (!resp.ok || !data.ok) {
+        if (typeof data.nextChallengeToken === 'string' && data.nextChallengeToken) {
+          setEmailOtpChallengeToken(data.nextChallengeToken);
+        }
         return {
           ok: false,
           error: data.error || 'Incorrect verification code. Click "Send Code" for a new code.',
         };
       }
 
+      setEmailOtpChallengeToken(null);
       await deleteDoc(doc(db, 'userMfa', targetUser.uid));
       setCloudMfaConfig(null);
       setPendingEmailVerification(null);
@@ -4011,6 +4082,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     if (!targetUser || targetUser.isAnonymous) return;
     persistMfaVerifiedUid(targetUser.uid);
     setPendingEmailVerification(null);
+    setEmailOtpChallengeToken(null);
     setEmailOtpCooldownUntilMs(0);
     if (!pendingGoogleAdminPrompt) {
       setIsAuthModalOpen(false);
@@ -4028,9 +4100,84 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }
   };
 
-  const cancelEmailVerification = async () => {
+  const deleteUnverifiedUserAccount = async (
+    targetUser: User | null,
+    usernameHint?: string
+  ): Promise<boolean> => {
+    if (!targetUser || targetUser.isAnonymous) return false;
+
+    let resolvedUsername = (usernameHint || cloudUserProfile?.username || '')
+      .trim()
+      .toLowerCase();
+    if (!resolvedUsername) {
+      try {
+        const profileSnap = await getDoc(doc(db, 'users', targetUser.uid));
+        if (profileSnap.exists()) {
+          const rawUser = profileSnap.data()?.username;
+          if (typeof rawUser === 'string') {
+            resolvedUsername = rawUser.trim().toLowerCase();
+          }
+        }
+      } catch {
+        // Best-effort lookup before deleting profile
+      }
+    }
+
+    try {
+      const batch = writeBatch(db);
+      batch.delete(doc(db, 'users', targetUser.uid));
+      batch.delete(doc(db, 'userMfa', targetUser.uid));
+      if (/^[a-z0-9_]{3,24}$/.test(resolvedUsername)) {
+        batch.delete(doc(db, 'usernames', resolvedUsername));
+      }
+      await batch.commit();
+    } catch {
+      await deleteDoc(doc(db, 'users', targetUser.uid)).catch(() => {});
+      await deleteDoc(doc(db, 'userMfa', targetUser.uid)).catch(() => {});
+      if (/^[a-z0-9_]{3,24}$/.test(resolvedUsername)) {
+        await deleteDoc(doc(db, 'usernames', resolvedUsername)).catch(() => {});
+      }
+    }
+
+    let deletedAuthUser = false;
+    try {
+      await targetUser.delete();
+      deletedAuthUser = true;
+    } catch {
+      try {
+        await signOut(auth);
+      } catch {
+        // Ignore signOut fallback error
+      }
+    }
+
+    setCloudUserProfile(null);
+    setCloudMfaConfig(null);
     setPendingEmailVerification(null);
     setPendingGoogleAdminPrompt(false);
+    setEmailOtpChallengeToken(null);
+    setLinkedProviderIds([]);
+    setEmailOtpCooldownUntilMs(0);
+    setIsServerAdmin(false);
+    setIsLocalAdmin(false);
+    persistMfaVerifiedUid(null);
+    return deletedAuthUser;
+  };
+
+  const cancelEmailVerification = async () => {
+    const isInitialUnverifiedAccount = pendingEmailVerification?.reason === 'verify-email';
+    const targetUser = auth.currentUser || firebaseUser;
+
+    if (isInitialUnverifiedAccount && targetUser) {
+      await deleteUnverifiedUserAccount(targetUser);
+      setIsAuthModalOpen(false);
+      showToast('Unverified account deleted');
+      return;
+    }
+
+    setPendingEmailVerification(null);
+    setPendingGoogleAdminPrompt(false);
+    setEmailOtpChallengeToken(null);
     setCloudMfaConfig(null);
     setEmailOtpCooldownUntilMs(0);
     setIsServerAdmin(false);
@@ -4135,13 +4282,83 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }
   };
 
+  const addPasswordToGoogleAccount = async (password: string): Promise<AuthActionResult> => {
+    const targetUser = auth.currentUser || firebaseUser;
+    if (!targetUser || targetUser.isAnonymous || !targetUser.email) {
+      return { ok: false, error: 'Please sign in first to add a password.' };
+    }
+    if (
+      linkedProviderIds.includes('password') ||
+      targetUser.providerData.some((p) => p.providerId === 'password')
+    ) {
+      return { ok: false, error: 'A password is already linked to this account.' };
+    }
+    if (password.length < 6) {
+      return { ok: false, error: 'Password must be at least 6 characters long.' };
+    }
+    if (password.length > 128) {
+      return { ok: false, error: 'Password must be 128 characters or fewer.' };
+    }
+
+    const credential = EmailAuthProvider.credential(targetUser.email, password);
+    try {
+      await linkWithCredential(targetUser, credential);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message.toLowerCase() : String(err || '').toLowerCase();
+      if (msg.includes('requires-recent-login')) {
+        try {
+          await reauthenticateWithPopup(targetUser, googleProvider);
+          await linkWithCredential(targetUser, credential);
+        } catch (reauthErr) {
+          return {
+            ok: false,
+            error: formatLiveSyncError(
+              reauthErr,
+              'Please confirm with Google Sign-In again to add your password.'
+            ),
+          };
+        }
+      } else if (msg.includes('provider-already-linked')) {
+        setLinkedProviderIds((prev) => Array.from(new Set([...prev, 'password'])));
+        return { ok: false, error: 'A password is already linked to this account.' };
+      } else {
+        return {
+          ok: false,
+          error: formatLiveSyncError(err, 'Could not add a password right now. Please try again.'),
+        };
+      }
+    }
+
+    await targetUser.reload().catch(() => {});
+    const updatedProviders = Array.from(
+      new Set([...targetUser.providerData.map((p) => p.providerId), 'password'])
+    );
+    setLinkedProviderIds(updatedProviders);
+    showToast('Password added! You can now also sign in with email & password.');
+    return { ok: true };
+  };
+
   const logoutDemoUser = async () => {
     try {
+      const currentUser = auth.currentUser || firebaseUser;
+      if (currentUser) {
+        try {
+          const idToken = await currentUser.getIdToken();
+          await fetch('/api/auth/admin-session', {
+            method: 'DELETE',
+            headers: { Authorization: `Bearer ${idToken}` },
+          });
+        } catch {
+          // Ignore server session cleanup errors
+        }
+      }
       await signOut(auth);
       setCloudUserProfile(null);
       setCloudMfaConfig(null);
       setPendingEmailVerification(null);
       setPendingGoogleAdminPrompt(false);
+      setEmailOtpChallengeToken(null);
+      setLinkedProviderIds([]);
       setEmailOtpCooldownUntilMs(0);
       persistMfaVerifiedUid(null);
       setIsServerAdmin(false);
@@ -4194,6 +4411,18 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   };
 
   const logoutAdmin = async () => {
+    const currentUser = auth.currentUser || firebaseUser;
+    if (currentUser) {
+      try {
+        const idToken = await currentUser.getIdToken();
+        await fetch('/api/auth/admin-session', {
+          method: 'DELETE',
+          headers: { Authorization: `Bearer ${idToken}` },
+        });
+      } catch {
+        // Ignore server session cleanup errors
+      }
+    }
     setIsLocalAdmin(false);
     setIsServerAdmin(false);
     setCloudAdminAllowed(false);
@@ -4378,6 +4607,9 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         checkUsernameAvailability,
         loginCustomerWithGoogle,
         updateCustomerProfile,
+        hasPasswordAuth,
+        isGoogleAuthUser,
+        addPasswordToGoogleAccount,
         logoutDemoUser,
         is2faEnabled,
         isEmailOtpVerified,
