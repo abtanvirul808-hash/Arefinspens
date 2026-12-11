@@ -1,4 +1,5 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { ArrowRight, LayoutGrid, PenTool, Sparkles, X } from 'lucide-react';
 import { useStore } from '../context/StoreContext';
 import {
@@ -24,20 +25,95 @@ interface CategoriesPopupProps extends PopupProps {
 
 type PopupPenFilter = 'all-pens' | (typeof PEN_CATEGORY_IDS)[number];
 
+const POPOUT_EXIT_MS = 220;
+
+function useAnimatedPopupState(isOpen: boolean, onClose: () => void) {
+  const [isRendered, setIsRendered] = useState(isOpen);
+  const [isClosing, setIsClosing] = useState(false);
+  const timerRef = useRef<number | null>(null);
+  const isRenderedRef = useRef(isRendered);
+  const isClosingRef = useRef(isClosing);
+  isRenderedRef.current = isRendered;
+  isClosingRef.current = isClosing;
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+
+  const clearTimer = useCallback(() => {
+    if (timerRef.current !== null) {
+      window.clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => {
+    if (isOpen) {
+      clearTimer();
+      setIsClosing(false);
+      setIsRendered(true);
+    } else if (isRenderedRef.current && !isClosingRef.current) {
+      setIsClosing(true);
+      clearTimer();
+      timerRef.current = window.setTimeout(() => {
+        timerRef.current = null;
+        setIsClosing(false);
+        setIsRendered(false);
+      }, POPOUT_EXIT_MS);
+    }
+  }, [isOpen, clearTimer]);
+
+  useEffect(() => () => clearTimer(), [clearTimer]);
+
+  const requestAnimatedClose = useCallback(
+    (afterClose?: () => void) => {
+      if (isClosingRef.current) return;
+      const reducedMotion =
+        typeof document !== 'undefined' &&
+        (document.documentElement.getAttribute('data-reduced-motion') === 'true' ||
+          window.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
+      if (reducedMotion) {
+        clearTimer();
+        setIsClosing(false);
+        setIsRendered(false);
+        onCloseRef.current();
+        afterClose?.();
+        return;
+      }
+      setIsClosing(true);
+      clearTimer();
+      timerRef.current = window.setTimeout(() => {
+        timerRef.current = null;
+        setIsClosing(false);
+        setIsRendered(false);
+        onCloseRef.current();
+        afterClose?.();
+      }, POPOUT_EXIT_MS);
+    },
+    [clearTimer]
+  );
+
+  return { isRendered, isClosing, requestAnimatedClose };
+}
+
 export const ShopAllPensPopup: React.FC<PopupProps> = ({ isOpen, onClose }) => {
   const { products, navigate, isCatalogLoading } = useStore();
   const [selectedTab, setSelectedTab] = useState<PopupPenFilter>('all-pens');
   const [nowMs] = useState(() => Date.now());
+  const { isRendered, isClosing, requestAnimatedClose } = useAnimatedPopupState(isOpen, onClose);
 
   useEffect(() => {
-    if (!isOpen) return;
-    setSelectedTab('all-pens');
+    if (isOpen) {
+      setSelectedTab('all-pens');
+    }
+  }, [isOpen]);
+
+  useEffect(() => {
+    if (!isRendered) return;
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
 
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        onClose();
+        requestAnimatedClose();
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -45,7 +121,7 @@ export const ShopAllPensPopup: React.FC<PopupProps> = ({ isOpen, onClose }) => {
       document.body.style.overflow = prevOverflow;
       window.removeEventListener('keydown', onKeyDown);
     };
-  }, [isOpen, onClose]);
+  }, [isRendered, requestAnimatedClose]);
 
   const penProducts = useMemo(
     () =>
@@ -60,21 +136,29 @@ export const ShopAllPensPopup: React.FC<PopupProps> = ({ isOpen, onClose }) => {
     return penProducts.filter((p) => p.category === selectedTab);
   }, [penProducts, selectedTab]);
 
-  if (!isOpen) return null;
+  if (!isRendered || typeof document === 'undefined') return null;
 
-  return (
+  return createPortal(
     <div
-      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-5"
+      className={`fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-5 ${
+        isClosing ? 'pointer-events-none' : ''
+      }`}
       role="dialog"
       aria-modal="true"
       aria-label="Shop All Pens"
     >
       <div
-        className="animate-backdrop-in fixed inset-0 bg-black/75 backdrop-blur-sm"
-        onClick={onClose}
+        className={`${
+          isClosing ? 'animate-backdrop-out' : 'animate-backdrop-in'
+        } fixed inset-0 bg-black/75 backdrop-blur-sm`}
+        onClick={() => requestAnimatedClose()}
       />
 
-      <div className="animate-modal-pop relative z-10 w-full sm:max-w-5xl h-[90dvh] sm:h-auto sm:max-h-[88dvh] rounded-t-3xl sm:rounded-3xl border border-accent/45 bg-[var(--bg-secondary)] shadow-[0_28px_72px_-14px_rgba(var(--accent-rgb),0.4)] flex flex-col overflow-hidden">
+      <div
+        className={`${
+          isClosing ? 'animate-modal-pop-out' : 'animate-modal-pop'
+        } relative z-10 w-full sm:max-w-5xl h-[90dvh] sm:h-auto sm:max-h-[88dvh] rounded-t-3xl sm:rounded-3xl border border-accent/45 bg-[var(--bg-secondary)] shadow-[0_28px_72px_-14px_rgba(var(--accent-rgb),0.4)] flex flex-col overflow-hidden`}
+      >
         {/* Top Modal Header */}
         <div className="px-4 sm:px-6 py-4 border-b border-[var(--border-subtle)] bg-[var(--bg-card)] flex items-center justify-between gap-3 shrink-0">
           <div className="flex items-center gap-3 min-w-0">
@@ -112,7 +196,7 @@ export const ShopAllPensPopup: React.FC<PopupProps> = ({ isOpen, onClose }) => {
             </button>
             <button
               type="button"
-              onClick={onClose}
+              onClick={() => requestAnimatedClose()}
               aria-label="Close Shop All Pens popup"
               className="w-10 h-10 rounded-full border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-main)] hover:border-accent inline-flex items-center justify-center transition-colors"
             >
@@ -236,7 +320,8 @@ export const ShopAllPensPopup: React.FC<PopupProps> = ({ isOpen, onClose }) => {
           </button>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 };
 
@@ -246,15 +331,16 @@ export const ExploreCategoriesPopup: React.FC<CategoriesPopupProps> = ({
   onScrollToSection,
 }) => {
   const { products, navigate } = useStore();
+  const { isRendered, isClosing, requestAnimatedClose } = useAnimatedPopupState(isOpen, onClose);
 
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isRendered) return;
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
 
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        onClose();
+        requestAnimatedClose();
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -262,28 +348,36 @@ export const ExploreCategoriesPopup: React.FC<CategoriesPopupProps> = ({
       document.body.style.overflow = prevOverflow;
       window.removeEventListener('keydown', onKeyDown);
     };
-  }, [isOpen, onClose]);
+  }, [isRendered, requestAnimatedClose]);
 
-  if (!isOpen) return null;
+  if (!isRendered || typeof document === 'undefined') return null;
 
   const totalPensCount = products.filter((p) =>
     PEN_CATEGORY_IDS.includes(p.category as (typeof PEN_CATEGORY_IDS)[number])
   ).length;
   const otherCount = products.filter((p) => isOtherProduct(p)).length;
 
-  return (
+  return createPortal(
     <div
-      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-5"
+      className={`fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-5 ${
+        isClosing ? 'pointer-events-none' : ''
+      }`}
       role="dialog"
       aria-modal="true"
       aria-label="Explore Categories"
     >
       <div
-        className="animate-backdrop-in fixed inset-0 bg-black/75 backdrop-blur-sm"
-        onClick={onClose}
+        className={`${
+          isClosing ? 'animate-backdrop-out' : 'animate-backdrop-in'
+        } fixed inset-0 bg-black/75 backdrop-blur-sm`}
+        onClick={() => requestAnimatedClose()}
       />
 
-      <div className="animate-modal-pop relative z-10 w-full sm:max-w-3xl max-h-[90dvh] rounded-t-3xl sm:rounded-3xl border border-accent/45 bg-[var(--bg-secondary)] shadow-[0_28px_72px_-14px_rgba(var(--accent-rgb),0.4)] flex flex-col overflow-hidden">
+      <div
+        className={`${
+          isClosing ? 'animate-modal-pop-out' : 'animate-modal-pop'
+        } relative z-10 w-full sm:max-w-3xl max-h-[90dvh] rounded-t-3xl sm:rounded-3xl border border-accent/45 bg-[var(--bg-secondary)] shadow-[0_28px_72px_-14px_rgba(var(--accent-rgb),0.4)] flex flex-col overflow-hidden`}
+      >
         {/* Top Modal Header */}
         <div className="px-4 sm:px-6 py-4 border-b border-[var(--border-subtle)] bg-[var(--bg-card)] flex items-center justify-between gap-3 shrink-0">
           <div className="flex items-center gap-3 min-w-0">
@@ -302,7 +396,7 @@ export const ExploreCategoriesPopup: React.FC<CategoriesPopupProps> = ({
 
           <button
             type="button"
-            onClick={onClose}
+            onClick={() => requestAnimatedClose()}
             aria-label="Close Explore Categories popup"
             className="w-10 h-10 rounded-full border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-main)] hover:border-accent inline-flex items-center justify-center transition-colors shrink-0"
           >
@@ -362,10 +456,7 @@ export const ExploreCategoriesPopup: React.FC<CategoriesPopupProps> = ({
           {onScrollToSection ? (
             <button
               type="button"
-              onClick={() => {
-                onClose();
-                onScrollToSection();
-              }}
+              onClick={() => requestAnimatedClose(onScrollToSection)}
               className="text-xs font-semibold text-[var(--text-secondary)] hover:text-accent dark:hover:text-accent-bright transition-colors"
             >
               View Categories on Page
@@ -400,6 +491,7 @@ export const ExploreCategoriesPopup: React.FC<CategoriesPopupProps> = ({
           </div>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 };

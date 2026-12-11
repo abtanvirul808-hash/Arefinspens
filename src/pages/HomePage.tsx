@@ -203,7 +203,7 @@ export const HomePage: React.FC = () => {
       {/* 2. INSTANT PEN SHOWCASE — Immediately shown when a customer enters the site */}
       <section id="home-pens-showcase" className="py-8 sm:py-11 lg:py-14 px-4 sm:px-6 lg:px-8">
         <div className="max-w-7xl mx-auto space-y-6">
-          <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
+          <FadeUp className="flex flex-col md:flex-row md:items-end justify-between gap-4">
             <div className="space-y-1.5 max-w-2xl">
               <h2 className="font-display text-2xl sm:text-3xl lg:text-4xl font-bold tracking-tight text-[var(--text-main)]">
                 {showcaseTab === 'top' && featuredProducts.length > 0 ? (
@@ -236,7 +236,7 @@ export const HomePage: React.FC = () => {
               <span>Browse Full Catalogue</span>
               <ArrowRight className="w-4 h-4" />
             </button>
-          </div>
+          </FadeUp>
 
           {/* Quick Category Switcher */}
           <div
@@ -322,23 +322,28 @@ export const HomePage: React.FC = () => {
                 className="animate-page-enter grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5 sm:gap-6"
               >
                 {showcaseProducts.map((product, idx) => (
-                  <ProductCard
+                  <FadeUp
                     key={product.id}
-                    product={product}
-                    priority={idx < 4}
-                    featuredTimeLeft={
-                      isProductCurrentlyFeatured(product, nowMs) &&
-                      typeof product.featuredUntilMs === 'number' &&
-                      Number.isFinite(product.featuredUntilMs) &&
-                      product.featuredUntilMs > nowMs
-                        ? formatFeaturedRemainingTime(product.featuredUntilMs, nowMs)
-                        : undefined
-                    }
-                  />
+                    delay={(idx % 4) * 0.05}
+                    className="flex [&>*]:w-full"
+                  >
+                    <ProductCard
+                      product={product}
+                      priority={idx < 4}
+                      featuredTimeLeft={
+                        isProductCurrentlyFeatured(product, nowMs) &&
+                        typeof product.featuredUntilMs === 'number' &&
+                        Number.isFinite(product.featuredUntilMs) &&
+                        product.featuredUntilMs > nowMs
+                          ? formatFeaturedRemainingTime(product.featuredUntilMs, nowMs)
+                          : undefined
+                      }
+                    />
+                  </FadeUp>
                 ))}
               </div>
 
-              <div className="text-center pt-1">
+              <FadeUp className="text-center pt-1">
                 <button
                   type="button"
                   onClick={() =>
@@ -354,7 +359,7 @@ export const HomePage: React.FC = () => {
                   <span>View All Products</span>
                   <ArrowRight className="w-4 h-4" />
                 </button>
-              </div>
+              </FadeUp>
             </>
           ) : (
             <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-8 text-center space-y-3">

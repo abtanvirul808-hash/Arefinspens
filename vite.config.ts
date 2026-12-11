@@ -14,21 +14,34 @@ export default defineConfig(() => {
     build: {
       outDir: 'dist',
       manifest: 'assets/manifest.json',
-      rollupOptions: {
+      rolldownOptions: {
         output: {
-          manualChunks(id: string) {
-            if (id.includes('node_modules/firebase') || id.includes('node_modules/@firebase')) {
-              return 'vendor-firebase';
-            }
-            if (id.includes('node_modules/lucide-react')) {
-              return 'vendor-icons';
-            }
-            if (
-              id.includes('node_modules/react/') ||
-              id.includes('node_modules/react-dom/')
-            ) {
-              return 'vendor-react';
-            }
+          codeSplitting: {
+            minSize: 20000,
+            groups: [
+              {
+                name: 'vendor-firebase-firestore',
+                test: /node_modules[\\/](@firebase[\\/]firestore|firebase[\\/]firestore)/,
+                minSize: 30000,
+                maxSize: 380000,
+                priority: 30,
+              },
+              {
+                name: 'vendor-firebase-auth',
+                test: /node_modules[\\/](firebase|@firebase)/,
+                priority: 20,
+              },
+              {
+                name: 'vendor-icons',
+                test: /node_modules[\\/]lucide-react/,
+                priority: 15,
+              },
+              {
+                name: 'vendor-react',
+                test: /node_modules[\\/](react|react-dom)[\\/]/,
+                priority: 10,
+              },
+            ],
           },
         },
       },

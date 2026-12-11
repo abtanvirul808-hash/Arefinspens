@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { ChevronLeft, ChevronRight, X, ZoomIn, ZoomOut } from 'lucide-react';
 import { SafeImage } from './SafeImage';
 
@@ -52,11 +53,11 @@ export const ImageLightboxModal: React.FC<ImageLightboxModalProps> = ({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [isOpen, slides.length, onClose]);
 
-  if (!isOpen || slides.length === 0) return null;
+  if (!isOpen || slides.length === 0 || typeof document === 'undefined') return null;
 
   const currentSlide = slides[activeIndex] || slides[0];
 
-  return (
+  return createPortal(
     <div
       className="animate-backdrop-in fixed inset-0 z-[80] bg-black/95 backdrop-blur-md flex flex-col select-none"
       role="dialog"
@@ -200,6 +201,7 @@ export const ImageLightboxModal: React.FC<ImageLightboxModalProps> = ({
           })}
         </div>
       )}
-    </div>
+    </div>,
+    document.body
   );
 };

@@ -253,19 +253,6 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["username", "email", "uid", "createdAt"]
-    },
-    "UserMfaConfig": {
-      "title": "UserMfaConfig",
-      "description": "Strictly owner-only Email Two-Factor Authentication setting requiring a 6-digit code sent to the customer's Gmail on new sign-ins.",
-      "type": "object",
-      "properties": {
-        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "enabled": { "type": "boolean" },
-        "method": { "type": "string", "enum": ["email"] },
-        "enabledAt": { "type": "string", "format": "date-time" },
-        "updatedAt": { "type": "string", "format": "date-time" }
-      },
-      "required": ["uid", "enabled", "method", "enabledAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -288,10 +275,6 @@
     "/usernames/{username}": {
       "schema": { "$ref": "#/entities/UsernameLookup" },
       "description": "Direct-get-only unique username registry (collection listing blocked) used to prevent duplicate usernames and resolve username login."
-    },
-    "/userMfa/{uid}": {
-      "schema": { "$ref": "#/entities/UserMfaConfig" },
-      "description": "Strictly owner-only 2FA TOTP configuration and hashed backup recovery codes."
     },
     "/meta/chatWidget": {
       "schema": { "$ref": "#/entities/ChatWidgetConfig" },

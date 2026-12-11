@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   ArrowUpDown,
   Check,
@@ -786,39 +787,47 @@ export const CataloguePage: React.FC = () => {
       </div>
 
       {/* Mobile & Tablet Slide-Out Filter Drawer */}
-      {mobileFilterOpen && (
-        <div className="fixed inset-0 z-50 lg:hidden flex justify-start" role="dialog" aria-modal="true" aria-label="Product Filters">
+      {mobileFilterOpen &&
+        typeof document !== 'undefined' &&
+        createPortal(
           <div
-            className="animate-backdrop-in fixed inset-0 bg-black/70 backdrop-blur-sm"
-            onClick={() => setMobileFilterOpen(false)}
-          />
-          <div className="animate-drawer-left-in relative z-10 w-[min(86vw,340px)] h-[100dvh] bg-white dark:bg-[var(--bg-secondary)] border-r border-accent/40 p-5 overflow-y-auto space-y-4">
-            <div className="flex items-center justify-between">
-              <span className="font-display text-base font-bold text-[var(--text-main)]">
-                Filter Collection
-              </span>
-              <button
-                type="button"
-                onClick={() => setMobileFilterOpen(false)}
-                className="w-9 h-9 rounded-full border border-[var(--border-subtle)] flex items-center justify-center text-[var(--text-main)]"
-                aria-label="Close filters"
-              >
-                <X className="w-4 h-4" />
-              </button>
+            className="fixed inset-0 z-50 lg:hidden flex justify-start"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Product Filters"
+          >
+            <div
+              className="animate-backdrop-in fixed inset-0 bg-black/70 backdrop-blur-sm"
+              onClick={() => setMobileFilterOpen(false)}
+            />
+            <div className="animate-drawer-left-in relative z-10 w-[min(86vw,340px)] h-[100dvh] bg-white dark:bg-[var(--bg-secondary)] border-r border-accent/40 p-5 overflow-y-auto space-y-4">
+              <div className="flex items-center justify-between">
+                <span className="font-display text-base font-bold text-[var(--text-main)]">
+                  Filter Collection
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setMobileFilterOpen(false)}
+                  className="w-9 h-9 rounded-full border border-[var(--border-subtle)] flex items-center justify-center text-[var(--text-main)]"
+                  aria-label="Close filters"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              {FilterPanelContent}
+              <div className="sticky bottom-0 pt-3 bg-white dark:bg-[var(--bg-secondary)] pb-[max(0.5rem,env(safe-area-inset-bottom))]">
+                <button
+                  type="button"
+                  onClick={() => setMobileFilterOpen(false)}
+                  className="w-full min-h-[44px] py-2.5 rounded-xl text-sm font-semibold cta-glow-red"
+                >
+                  Show {filteredProducts.length} Results
+                </button>
+              </div>
             </div>
-            {FilterPanelContent}
-            <div className="sticky bottom-0 pt-3 bg-white dark:bg-[var(--bg-secondary)] pb-[max(0.5rem,env(safe-area-inset-bottom))]">
-              <button
-                type="button"
-                onClick={() => setMobileFilterOpen(false)}
-                className="w-full min-h-[44px] py-2.5 rounded-xl text-sm font-semibold cta-glow-red"
-              >
-                Show {filteredProducts.length} Results
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+          </div>,
+          document.body
+        )}
     </div>
   );
 };

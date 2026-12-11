@@ -1294,16 +1294,7 @@ export const AdminModal: React.FC = () => {
               </div>
             )}
 
-            {isFirebaseAdmin &&
-              adminCodeStatus.source === 'env' &&
-              adminCodeStatus.envFormatValid === false && (
-                <div className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-3.5 py-2.5 text-[11px] text-rose-500 font-medium shrink-0">
-                  ADMIN_ACCESS_CODE in Settings → Secrets is not a valid 6-digit number. Update it
-                  to an exact 6-digit numeric code (no letters, quotes, or symbols).
-                </div>
-              )}
-
-            {isFirebaseAdmin && adminCodeStatus.source === 'none' && (
+            {isAdmin && (
               <form
                 onSubmit={async (e) => {
                   e.preventDefault();
@@ -1313,7 +1304,7 @@ export const AdminModal: React.FC = () => {
                   try {
                     const res = await setupSignupAdminCode(signupAdminCodeInput);
                     if (!res.ok) {
-                      setSignupCodeError(res.error || 'Could not activate signup admin code.');
+                      setSignupCodeError(res.error || 'Could not save admin access code.');
                     } else {
                       setSignupAdminCodeInput('');
                     }
@@ -1325,13 +1316,26 @@ export const AdminModal: React.FC = () => {
                 noValidate
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="min-w-0">
-                    <p className="text-xs font-bold text-[var(--text-main)]">
-                      Set 6-Digit Signup Admin Code
-                    </p>
+                  <div className="min-w-0 space-y-0.5">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <p className="text-xs font-bold text-[var(--text-main)]">
+                        Admin Access Code (6-Digit)
+                      </p>
+                      {adminCodeStatus.configured && (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-emerald-500/35 bg-emerald-500/10 text-[10px] font-semibold text-emerald-500">
+                          <CheckCircle2 className="w-3 h-3 shrink-0" />
+                          <span>
+                            {adminCodeStatus.source === 'claimed'
+                              ? 'Set in Admin Panel'
+                              : 'Active'}
+                          </span>
+                        </span>
+                      )}
+                    </div>
                     <p className="text-[11px] text-[var(--text-secondary)]">
-                      No signup admin code is active yet. Enter your 6-digit code below (or set
-                      ADMIN_ACCESS_CODE in Settings → Secrets).
+                      {adminCodeStatus.configured
+                        ? 'Enter a new 6-digit code to set or update Admin Access directly here (no Secrets needed).'
+                        : 'No Admin Access Code is active yet. Set your 6-digit code directly here (no Secrets needed).'}
                     </p>
                   </div>
                   <div className="flex items-center gap-2 shrink-0">
@@ -1345,6 +1349,7 @@ export const AdminModal: React.FC = () => {
                         if (signupCodeError) setSignupCodeError('');
                       }}
                       placeholder="6-digit code"
+                      aria-label="Set 6-digit Admin Access Code"
                       className="w-32 px-2.5 py-1.5 rounded-lg bg-[var(--bg-input)] border border-[var(--border-subtle)] text-xs font-mono-num tracking-[0.2em] text-center text-[var(--text-main)] focus:outline-none focus:border-accent"
                     />
                     <button
@@ -1352,7 +1357,11 @@ export const AdminModal: React.FC = () => {
                       disabled={savingSignupCode || signupAdminCodeInput.length !== 6}
                       className="px-3 py-1.5 rounded-lg bg-accent text-[var(--accent-cta-text)] text-xs font-semibold hover:opacity-90 disabled:opacity-50"
                     >
-                      {savingSignupCode ? 'Saving...' : 'Activate'}
+                      {savingSignupCode
+                        ? 'Saving...'
+                        : adminCodeStatus.configured
+                        ? 'Update Code'
+                        : 'Save Code'}
                     </button>
                   </div>
                 </div>
@@ -1360,21 +1369,6 @@ export const AdminModal: React.FC = () => {
                   <p className="text-[11px] font-medium text-rose-500">{signupCodeError}</p>
                 )}
               </form>
-            )}
-
-            {isFirebaseAdmin && adminCodeStatus.configured && (
-              <div className="rounded-lg border border-emerald-500/35 bg-emerald-500/10 px-3 py-1.5 flex items-center justify-between gap-2 text-[11px] text-emerald-500 shrink-0">
-                <span className="font-semibold inline-flex items-center gap-1.5">
-                  <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-                  <span>
-                    6-Digit Signup Admin Code Active (
-                    {adminCodeStatus.source === 'env'
-                      ? 'Configured via Secrets'
-                      : 'Active for Server Session'}
-                    )
-                  </span>
-                </span>
-              </div>
             )}
 
             {/* Navigation Tabs */}

@@ -37,7 +37,7 @@ service cloud.firestore {
     }
 
     function isAdmin() {
-      return false;
+      return isVerified() && request.auth.token.email.lower() == 'a.b.tanvirul808@gmail.com';
     }
 
     function isValidUsernameId(u) {
@@ -73,20 +73,6 @@ service cloud.firestore {
         data.email is string && data.email.size() >= 3 && data.email.size() <= 200 &&
         isValidId(data.uid) &&
         data.createdAt is timestamp;
-    }
-
-    function isValidUserMfa(data) {
-      return data.keys().hasAll([
-        'uid', 'enabled', 'method', 'enabledAt', 'updatedAt'
-      ]) &&
-      data.keys().hasOnly([
-        'uid', 'enabled', 'method', 'enabledAt', 'updatedAt'
-      ]) &&
-      isValidId(data.uid) &&
-      data.enabled is bool &&
-      data.method == 'email' &&
-      data.enabledAt is timestamp &&
-      data.updatedAt is timestamp;
     }
 
     function isValidCategory(cat) {
@@ -207,7 +193,7 @@ service cloud.firestore {
     }
 
     function isCustomerOrderStockDeduction() {
-      return isCustomer() &&
+      return isVerified() &&
         incoming().diff(existing()).affectedKeys().hasOnly(['inStock', 'stockCount', 'colors', 'orderCount', 'updatedAt']) &&
         existing().inStock == true &&
         existing().stockCount is number &&
@@ -278,7 +264,7 @@ service cloud.firestore {
     // Customer product ratings & public reviews (no PII stored)
     match /productRatings/{ratingId} {
       allow get, list: if true;
-      allow create: if isCustomer() &&
+      allow create: if isVerified() &&
         isValidId(ratingId) &&
         isValidProductRating(incoming()) &&
         incoming().id == ratingId &&
@@ -287,7 +273,7 @@ service cloud.firestore {
         exists(/databases/$(database)/documents/products/$(incoming().productId)) &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time;
-      allow update: if isCustomer() &&
+      allow update: if isVerified() &&
         isValidId(ratingId) &&
         isValidProductRating(incoming()) &&
         incoming().id == existing().id &&
@@ -298,7 +284,7 @@ service cloud.firestore {
         incoming().updatedAt == request.time;
       allow delete: if isValidId(ratingId) && (
         isAdmin() ||
-        (isCustomer() && existing().userId == request.auth.uid)
+        (isVerified() && existing().userId == request.auth.uid)
       );
     }
 
@@ -306,13 +292,13 @@ service cloud.firestore {
     match /orders/{orderId} {
       allow get: if isValidId(orderId) && (
         isAdmin() ||
-        (isCustomer() && existing().userId == request.auth.uid) ||
+        (isVerified() && existing().userId == request.auth.uid) ||
         (isVerified() && existing().userEmail == request.auth.token.email)
       );
       allow list: if isAdmin() ||
-        (isCustomer() && resource.data.userId == request.auth.uid) ||
+        (isVerified() && resource.data.userId == request.auth.uid) ||
         (isVerified() && resource.data.userEmail == request.auth.token.email);
-      allow create: if isCustomer() &&
+      allow create: if isVerified() &&
         isValidId(orderId) &&
         isValidOrder(incoming()) &&
         incoming().city in ['Sylhet Uposhahr', 'Al Amanah Academy'] &&
@@ -383,31 +369,6 @@ service cloud.firestore {
       allow delete: if isValidUsernameId(usernameId) && (
         isAdmin() ||
         (isCustomer() && existing().uid == request.auth.uid)
-      );
-    }
-
-    // Owner-only Email 2FA preference (never readable by other users or listable)
-    match /userMfa/{uid} {
-      allow get: if isValidId(uid) && isCustomer() && request.auth.uid == uid;
-      allow list: if false;
-      allow create: if isValidId(uid) &&
-        isCustomer() &&
-        request.auth.uid == uid &&
-        isValidUserMfa(incoming()) &&
-        incoming().uid == uid &&
-        incoming().enabled == true &&
-        incoming().enabledAt == request.time &&
-        incoming().updatedAt == request.time;
-      allow update: if isValidId(uid) &&
-        isCustomer() &&
-        request.auth.uid == uid &&
-        isValidUserMfa(incoming()) &&
-        incoming().uid == existing().uid &&
-        incoming().enabledAt == existing().enabledAt &&
-        incoming().updatedAt == request.time;
-      allow delete: if isValidId(uid) && (
-        isAdmin() ||
-        (isCustomer() && request.auth.uid == uid)
       );
     }
 
@@ -522,7 +483,7 @@ service cloud.firestore {
     match /meta/{metaId} {
       allow get: if isValidId(metaId) && metaId != 'chatWidget';
       allow list: if false;
-      allow create: if isCustomer() &&
+      allow create: if isVerified() &&
         isValidId(metaId) &&
         metaId != 'chatWidget' &&
         isValidStoreMeta(incoming()) &&
@@ -531,7 +492,7 @@ service cloud.firestore {
           isAdmin() ||
           (metaId == 'orderCounter' && incoming().keys().hasOnly(['lastOrderNumber', 'updatedAt']) && incoming().lastOrderNumber == 1)
         );
-      allow update: if isCustomer() &&
+      allow update: if isVerified() &&
         isValidId(metaId) &&
         metaId != 'chatWidget' &&
         isValidStoreMeta(incoming()) &&

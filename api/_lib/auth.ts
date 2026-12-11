@@ -21,6 +21,7 @@ export type ApiResponse = ServerResponse<IncomingMessage>;
 export interface VerifiedFirebaseUser {
   uid: string;
   email: string;
+  emailVerified: boolean;
   displayName?: string;
 }
 
@@ -255,6 +256,7 @@ export async function verifyFirebaseBearerToken(req: ApiRequest): Promise<Verifi
       users?: Array<{
         localId?: string;
         email?: string;
+        emailVerified?: boolean;
         displayName?: string;
         disabled?: boolean;
       }>;
@@ -266,6 +268,7 @@ export async function verifyFirebaseBearerToken(req: ApiRequest): Promise<Verifi
     return {
       uid: user.localId,
       email: user.email.trim().toLowerCase(),
+      emailVerified: Boolean(user.emailVerified),
       displayName: user.displayName?.trim(),
     };
   } catch {
@@ -716,6 +719,11 @@ export async function handleVerifyEmailOtp(req: ApiRequest, res: ApiResponse): P
 
 const ADMIN_SESSION_COOKIE = 'arefin_admin_session';
 const ADMIN_SESSION_TTL_MS = 12 * 60 * 60 * 1000;
+const BOOTSTRAP_ADMIN_EMAIL = 'a.b.tanvirul808@gmail.com';
+
+function isBootstrapAdmin(user: VerifiedFirebaseUser): boolean {
+  return Boolean(user.emailVerified && user.email === BOOTSTRAP_ADMIN_EMAIL);
+}
 
 function getEnvAdminCodeState(): {
   hasRawEnv: boolean;
@@ -739,7 +747,7 @@ function getEnvAdminCode(): string {
 }
 
 function isAdminCodeConfigured(): boolean {
-  return Boolean(getEnvAdminCode() || authState.claimedAdminCodeRecord);
+  return Boolean(authState.claimedAdminCodeRecord || getEnvAdminCode());
 }
 
 function parseCookies(req: ApiRequest): Record<string, string> {
@@ -815,45 +823,38 @@ function isHttpsRequest(req: ApiRequest): boolean {
 
 function setAdminSessionCookie(req: ApiRequest, res: ApiResponse, uid: string): void {
   const value = encodeURIComponent(signAdminSessionCookieValue(uid));
-  const attrs = [
-    `${ADMIN_SESSION_COOKIE}=${value}`,
-    'Path=/',
-    'HttpOnly',
-    'SameSite=Lax',
-    `Max-Age=${Math.floor(ADMIN_SESSION_TTL_MS / 1000)}`,
-  ];
-  if (isHttpsRequest(req)) {
-    attrs.push('Secure');
+  const secure = isHttpsRequest(req);
+  const attrs = [`${ADMIN_SESSION_COOKIE}=${value}`, 'Path=/', 'HttpOnly'];
+  if (secure) {
+    attrs.push('Secure', 'SameSite=None', 'Partitioned');
+  } else {
+    attrs.push('SameSite=Lax');
   }
+  attrs.push(`Max-Age=${Math.floor(ADMIN_SESSION_TTL_MS / 1000)}`);
   res.setHeader('Set-Cookie', attrs.join('; '));
 }
 
 function clearAdminSessionCookie(req: ApiRequest, res: ApiResponse): void {
-  const attrs = [
-    `${ADMIN_SESSION_COOKIE}=`,
-    'Path=/',
-    'HttpOnly',
-    'SameSite=Lax',
-    'Max-Age=0',
-  ];
-  if (isHttpsRequest(req)) {
-    attrs.push('Secure');
+  const secure = isHttpsRequest(req);
+  const attrs = [`${ADMIN_SESSION_COOKIE}=`, 'Path=/', 'HttpOnly'];
+  if (secure) {
+    attrs.push('Secure', 'SameSite=None', 'Partitioned');
+  } else {
+    attrs.push('SameSite=Lax');
   }
+  attrs.push('Max-Age=0');
   res.setHeader('Set-Cookie', attrs.join('; '));
 }
 
-function hasVerifiedAdminSession(req: ApiRequest, uid: string): boolean {
-  return authState.verifiedAdminUids.has(uid) || verifyAdminSessionCookie(req, uid);
+function hasVerifiedAdminSession(req: ApiRequest, user: VerifiedFirebaseUser): boolean {
+  return (
+    authState.verifiedAdminUids.has(user.uid) ||
+    verifyAdminSessionCookie(req, user.uid) ||
+    isBootstrapAdmin(user)
+  );
 }
 
 function verifySubmittedAdminCode(candidateCode: string): boolean {
-  const secret = getOtpSigningSecret();
-  const envCode = getEnvAdminCode();
-  if (envCode) {
-    const a = crypto.createHmac('sha256', secret).update(envCode).digest();
-    const b = crypto.createHmac('sha256', secret).update(candidateCode).digest();
-    return a.length === b.length && crypto.timingSafeEqual(a, b);
-  }
   if (authState.claimedAdminCodeRecord) {
     const candidateHash = crypto.scryptSync(
       candidateCode,
@@ -864,6 +865,13 @@ function verifySubmittedAdminCode(candidateCode: string): boolean {
       candidateHash.length === authState.claimedAdminCodeRecord.hash.length &&
       crypto.timingSafeEqual(authState.claimedAdminCodeRecord.hash, candidateHash)
     );
+  }
+  const secret = getOtpSigningSecret();
+  const envCode = getEnvAdminCode();
+  if (envCode) {
+    const a = crypto.createHmac('sha256', secret).update(envCode).digest();
+    const b = crypto.createHmac('sha256', secret).update(candidateCode).digest();
+    return a.length === b.length && crypto.timingSafeEqual(a, b);
   }
   return false;
 }
@@ -901,10 +909,10 @@ function clearAdminCodeFailures(key: string): void {
 
 export async function handleAdminCodeStatus(res: ApiResponse): Promise<void> {
   const envState = getEnvAdminCodeState();
-  const source = envState.hasRawEnv
-    ? 'env'
-    : authState.claimedAdminCodeRecord
+  const source = authState.claimedAdminCodeRecord
     ? 'claimed'
+    : envState.hasRawEnv
+    ? 'env'
     : 'none';
   sendJson(res, 200, {
     configured: isAdminCodeConfigured(),
@@ -915,29 +923,10 @@ export async function handleAdminCodeStatus(res: ApiResponse): Promise<void> {
 
 export async function handleSetupAdminCode(req: ApiRequest, res: ApiResponse): Promise<void> {
   const verifiedUser = await verifyFirebaseBearerToken(req);
-  if (!verifiedUser || !hasVerifiedAdminSession(req, verifiedUser.uid)) {
+  if (!verifiedUser || !hasVerifiedAdminSession(req, verifiedUser)) {
     sendJson(res, 403, {
       ok: false,
-      error: 'Only an active verified admin can configure the signup admin access code.',
-    });
-    return;
-  }
-
-  const envState = getEnvAdminCodeState();
-  if (envState.hasRawEnv) {
-    sendJson(res, 409, {
-      ok: false,
-      error: envState.envFormatValid
-        ? 'ADMIN_ACCESS_CODE is already configured in server Secrets.'
-        : 'ADMIN_ACCESS_CODE is set in Settings → Secrets with an invalid format. Update it there to a 6-digit number.',
-    });
-    return;
-  }
-
-  if (authState.claimedAdminCodeRecord) {
-    sendJson(res, 409, {
-      ok: false,
-      error: 'A signup admin access code has already been claimed for this server session.',
+      error: 'Only an active verified admin can configure or update the admin access code.',
     });
     return;
   }
@@ -955,7 +944,10 @@ export async function handleSetupAdminCode(req: ApiRequest, res: ApiResponse): P
   const salt = crypto.randomBytes(16).toString('hex');
   const hash = crypto.scryptSync(rawCode, salt, 64);
   authState.claimedAdminCodeRecord = { salt, hash };
-  sendJson(res, 200, { ok: true, configured: true });
+  authState.adminCodeRateLimits.clear();
+  authState.verifiedAdminUids.add(verifiedUser.uid);
+  setAdminSessionCookie(req, res, verifiedUser.uid);
+  sendJson(res, 200, { ok: true, configured: true, source: 'claimed' });
 }
 
 export async function handleCheckAdminCode(req: ApiRequest, res: ApiResponse): Promise<void> {
@@ -971,12 +963,11 @@ export async function handleCheckAdminCode(req: ApiRequest, res: ApiResponse): P
   }
 
   const envState = getEnvAdminCodeState();
-  if (envState.hasRawEnv && !envState.envFormatValid) {
+  if (!authState.claimedAdminCodeRecord && envState.hasRawEnv && !envState.envFormatValid) {
     sendJson(res, 503, {
       ok: false,
       code: 'ADMIN_CODE_INVALID_CONFIG',
-      error:
-        'ADMIN_ACCESS_CODE in Settings → Secrets must be an exact 6-digit number (no letters or symbols).',
+      error: 'The configured 6-digit admin access code format is invalid. Set a 6-digit code in Admin Panel.',
     });
     return;
   }
@@ -986,7 +977,7 @@ export async function handleCheckAdminCode(req: ApiRequest, res: ApiResponse): P
       ok: false,
       code: 'ADMIN_CODE_NOT_CONFIGURED',
       error:
-        'Admin access code is not configured on the server yet. Ask the store owner to add ADMIN_ACCESS_CODE in Secrets (or clear the Admin Code box to register as a customer).',
+        'Admin access code is not configured yet. Sign in to Admin Panel to set the 6-digit Admin Access Code (or clear the Admin Code box to register as a customer).',
     });
     return;
   }
@@ -1009,8 +1000,6 @@ export async function handleCheckAdminCode(req: ApiRequest, res: ApiResponse): P
       code: lockSeconds ? 'RATE_LIMITED' : 'INVALID_ADMIN_CODE',
       error: lockSeconds
         ? 'Too many incorrect admin code attempts. Please try again in 15 minutes or leave the field blank.'
-        : envState.hasRawEnv
-        ? 'Invalid 6-digit admin access code. Check ADMIN_ACCESS_CODE in Settings → Secrets, or clear the Admin Code field to create a customer account.'
         : 'Invalid 6-digit admin access code. Clear the Admin Code field to create a customer account.',
     });
     return;
@@ -1042,12 +1031,11 @@ export async function handleClaimAdmin(req: ApiRequest, res: ApiResponse): Promi
   }
 
   const envState = getEnvAdminCodeState();
-  if (envState.hasRawEnv && !envState.envFormatValid) {
+  if (!authState.claimedAdminCodeRecord && envState.hasRawEnv && !envState.envFormatValid) {
     sendJson(res, 503, {
       ok: false,
       code: 'ADMIN_CODE_INVALID_CONFIG',
-      error:
-        'ADMIN_ACCESS_CODE in Settings → Secrets must be an exact 6-digit number (no letters or symbols).',
+      error: 'The configured 6-digit admin access code format is invalid. Set a 6-digit code in Admin Panel.',
     });
     return;
   }
@@ -1056,8 +1044,7 @@ export async function handleClaimAdmin(req: ApiRequest, res: ApiResponse): Promi
     sendJson(res, 503, {
       ok: false,
       code: 'ADMIN_CODE_NOT_CONFIGURED',
-      error:
-        'Admin access code is not configured on the server. Add a 6-digit ADMIN_ACCESS_CODE in Settings → Secrets (or Vercel Environment Variables).',
+      error: 'Admin access code has not been set yet. Sign in to Admin Panel to set your 6-digit code.',
     });
     return;
   }
@@ -1071,8 +1058,6 @@ export async function handleClaimAdmin(req: ApiRequest, res: ApiResponse): Promi
       code: lockSeconds ? 'RATE_LIMITED' : 'INVALID_ADMIN_CODE',
       error: lockSeconds
         ? 'Too many invalid attempts. Try again in 15 minute(s).'
-        : envState.hasRawEnv
-        ? 'Invalid 6-digit admin access code. Ensure it matches ADMIN_ACCESS_CODE in Settings → Secrets (or Vercel Environment Variables).'
         : 'Invalid 6-digit admin access code.',
     });
     return;
@@ -1106,6 +1091,6 @@ export async function handleAdminSession(req: ApiRequest, res: ApiResponse): Pro
   }
   sendJson(res, 200, {
     ok: true,
-    isAdmin: hasVerifiedAdminSession(req, verifiedUser.uid),
+    isAdmin: hasVerifiedAdminSession(req, verifiedUser),
   });
 }
