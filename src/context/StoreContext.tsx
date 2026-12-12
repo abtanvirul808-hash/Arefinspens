@@ -703,6 +703,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const googleAuthInProgressRef = useRef<boolean>(false);
   const activeVerifyTokenIdRef = useRef<string | null>(null);
   const activeResetTokenIdRef = useRef<string | null>(null);
+  const emailOtpChallengeTokenRef = useRef<string | null>(null);
 
   const [isLocalAdmin, setIsLocalAdmin] = useState<boolean>(false);
   const [isServerAdmin, setIsServerAdmin] = useState<boolean>(false);
@@ -3148,6 +3149,82 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       const { tokenId, expiresAtMs } = await createAuthActionToken('verifyEmail');
       activeVerifyTokenIdRef.current = tokenId;
       setEmailVerificationExpiresAtMs(expiresAtMs);
+
+      const storedMeta = readStorage<{ uid?: string; challengeToken?: string } | null>(
+        STORAGE_KEYS.verifyLinkMeta,
+        null
+      );
+      const prevChallenge =
+        emailOtpChallengeTokenRef.current ||
+        (storedMeta?.uid === user.uid ? storedMeta.challengeToken : undefined);
+
+      try {
+        const idToken = await user.getIdToken();
+        const apiResp = await fetch('/api/auth/send-email-otp', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${idToken}`,
+          },
+          body: JSON.stringify({
+            challengeToken: prevChallenge,
+            actionTokenId: tokenId,
+            actionExpMs: expiresAtMs,
+          }),
+        });
+        const apiData = (await apiResp.json().catch(() => ({}))) as {
+          ok?: boolean;
+          code?: string;
+          challengeToken?: string;
+          cooldownSeconds?: number;
+          retryAfterSec?: number;
+          error?: string;
+        };
+
+        if (apiResp.ok && apiData.ok && apiData.challengeToken) {
+          emailOtpChallengeTokenRef.current = apiData.challengeToken;
+          try {
+            localStorage.setItem(
+              STORAGE_KEYS.verifyLinkMeta,
+              JSON.stringify({
+                uid: user.uid,
+                tokenId,
+                expiresAtMs,
+                challengeToken: apiData.challengeToken,
+              })
+            );
+          } catch {
+            // ignore storage quota errors
+          }
+          const cooldownSeconds = apiData.cooldownSeconds || 60;
+          setEmailVerificationCooldownUntilMs(Date.now() + cooldownSeconds * 1000);
+          return {
+            ok: true,
+            emailSent: true,
+            cooldownSeconds,
+          };
+        }
+
+        if (apiResp.status === 429 && apiData.retryAfterSec) {
+          setEmailVerificationCooldownUntilMs(Date.now() + apiData.retryAfterSec * 1000);
+          return {
+            ok: false,
+            retryAfterSec: apiData.retryAfterSec,
+            error: apiData.error || `Please wait ${apiData.retryAfterSec}s before resending.`,
+          };
+        }
+
+        if (apiData.code !== 'EMAIL_TRANSPORT_NOT_CONFIGURED') {
+          return {
+            ok: false,
+            emailSent: false,
+            error: apiData.error || 'Could not send verification email right now.',
+          };
+        }
+      } catch {
+        // Network error talking to API; allow fallback below if offline/static
+      }
+
       try {
         localStorage.setItem(
           STORAGE_KEYS.verifyLinkMeta,
@@ -3375,6 +3452,55 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       activeResetTokenIdRef.current = tokenId;
       setPasswordResetExpiresAtMs(expiresAtMs);
 
+      try {
+        const apiResp = await fetch('/api/auth/send-password-reset', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            email: targetEmail,
+            actionTokenId: tokenId,
+            actionExpMs: expiresAtMs,
+          }),
+        });
+        const apiData = (await apiResp.json().catch(() => ({}))) as {
+          ok?: boolean;
+          code?: string;
+          cooldownSeconds?: number;
+          retryAfterSec?: number;
+          error?: string;
+        };
+
+        if (apiResp.ok && apiData.ok) {
+          const cooldownSeconds = apiData.cooldownSeconds || 60;
+          setPasswordResetCooldownUntilMs(Date.now() + cooldownSeconds * 1000);
+          showToast(`Password reset email sent to ${targetEmail} (expires in 5 minutes)`);
+          return {
+            ok: true,
+            emailSent: true,
+            cooldownSeconds,
+          };
+        }
+
+        if (apiResp.status === 429 && apiData.retryAfterSec) {
+          setPasswordResetCooldownUntilMs(Date.now() + apiData.retryAfterSec * 1000);
+          return {
+            ok: false,
+            retryAfterSec: apiData.retryAfterSec,
+            error: apiData.error || `Please wait ${apiData.retryAfterSec}s before trying again.`,
+          };
+        }
+
+        if (apiData.code !== 'EMAIL_TRANSPORT_NOT_CONFIGURED') {
+          return {
+            ok: false,
+            emailSent: false,
+            error: apiData.error || 'Could not send password reset email right now.',
+          };
+        }
+      } catch {
+        // Fallback below only if backend route is unreachable or SMTP isn't configured
+      }
+
       const actionUrl =
         typeof window !== 'undefined' && window.location.origin
           ? `${window.location.origin}/?tid=${encodeURIComponent(tokenId)}&actionType=resetPassword&exp=${expiresAtMs}`
@@ -3452,8 +3578,86 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     return resendFirebaseVerificationEmail();
   };
 
-  const verifyEmailCode = async (_rawCode: string): Promise<AuthActionResult> => {
-    return refreshFirebaseEmailVerification();
+  const verifyEmailCode = async (rawCode: string): Promise<AuthActionResult> => {
+    const digits = rawCode.replace(/\D/g, '');
+    if (digits.length !== 6) {
+      return {
+        ok: false,
+        error: 'Please enter the exact 6-digit verification code sent to your email.',
+      };
+    }
+
+    const targetUser = auth.currentUser || firebaseUser;
+    if (!targetUser || targetUser.isAnonymous || !targetUser.email) {
+      return { ok: false, error: 'Session expired. Please sign in again.' };
+    }
+
+    const storedMeta = readStorage<{
+      uid?: string;
+      tokenId?: string;
+      expiresAtMs?: number;
+      challengeToken?: string;
+    } | null>(STORAGE_KEYS.verifyLinkMeta, null);
+    const challengeToken =
+      emailOtpChallengeTokenRef.current ||
+      (storedMeta?.uid === targetUser.uid ? storedMeta.challengeToken : '') ||
+      '';
+
+    try {
+      const idToken = await targetUser.getIdToken(true);
+      const resp = await fetch('/api/auth/verify-email-otp', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${idToken}`,
+        },
+        body: JSON.stringify({
+          code: digits,
+          challengeToken,
+        }),
+      });
+      const data = (await resp.json().catch(() => ({}))) as {
+        ok?: boolean;
+        nextChallengeToken?: string;
+        error?: string;
+      };
+
+      if (data.nextChallengeToken) {
+        emailOtpChallengeTokenRef.current = data.nextChallengeToken;
+        try {
+          localStorage.setItem(
+            STORAGE_KEYS.verifyLinkMeta,
+            JSON.stringify({
+              ...(storedMeta || {}),
+              uid: targetUser.uid,
+              challengeToken: data.nextChallengeToken,
+            })
+          );
+        } catch {
+          // ignore storage quota errors
+        }
+      }
+
+      if (!resp.ok || !data.ok) {
+        return {
+          ok: false,
+          error: data.error || 'Could not verify that 6-digit code. Please try again.',
+        };
+      }
+
+      emailOtpChallengeTokenRef.current = null;
+      if (storedMeta?.uid === targetUser.uid && storedMeta?.tokenId) {
+        void consumeAuthActionToken(storedMeta.tokenId);
+      }
+      await targetUser.reload().catch(() => {});
+      await targetUser.getIdToken(true).catch(() => {});
+      return refreshFirebaseEmailVerification();
+    } catch {
+      return {
+        ok: false,
+        error: 'Could not reach the verification server right now. Please try again.',
+      };
+    }
   };
 
   const registerCustomerWithEmail = async (

@@ -432,7 +432,7 @@ export const AuthActionScreen: React.FC = () => {
     <div
       className="relative z-10 min-h-[100dvh] w-full flex flex-col items-center justify-center px-4 py-8 sm:py-12 overflow-hidden"
       role="region"
-      aria-label="Arefin's Pen Account Security"
+      aria-label="Arefin Mart Account Security"
     >
       {/* Ambient crimson studio spotlight behind centered card */}
       <div
@@ -445,7 +445,7 @@ export const AuthActionScreen: React.FC = () => {
       />
 
       <div className="relative z-10 w-full max-w-md flex flex-col items-center">
-        {/* Top Centered Brand Lockup */}
+        {/* Top Centered Arefin Mart Brand Lockup */}
         <div className="flex flex-col items-center text-center mb-5 sm:mb-6">
           <div className="relative mb-3">
             <div
@@ -461,7 +461,7 @@ export const AuthActionScreen: React.FC = () => {
             />
           </div>
           <p className="font-display text-xl sm:text-2xl font-bold tracking-tight text-white">
-            Arefin&apos;s <span className="text-[#ff3547]">Pen</span>
+            Arefin <span className="text-[#ff3547]">Mart</span>
           </p>
           <p className="mt-1 text-xs font-medium tracking-wider uppercase text-zinc-400">
             Account Security &middot; {contextLabel}
@@ -526,7 +526,7 @@ export const AuthActionScreen: React.FC = () => {
                     Confirm Your Email
                   </h1>
                   <p className="text-xs sm:text-sm text-zinc-300 leading-relaxed">
-                    Confirm below to activate your Arefin&apos;s Pen account
+                    Confirm below to activate your Arefin Mart account
                     {targetEmail ? (
                       <>
                         {' '}
@@ -568,7 +568,7 @@ export const AuthActionScreen: React.FC = () => {
                     type="button"
                     onClick={handleConfirmEmailVerification}
                     disabled={submitting}
-                    className="w-full min-h-[48px] py-3 px-4 rounded-xl text-sm font-semibold text-white bg-gradient-to-r from-[#ff1428] to-[#c80014] hover:from-[#ff3547] hover:to-[#e00018] shadow-[0_10px_28px_-6px_rgba(255,20,40,0.62)] hover:shadow-[0_14px_34px_-4px_rgba(255,20,40,0.75)] active:scale-[0.985] transition-all disabled:opacity-65 inline-flex items-center justify-center gap-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#ff3547] focus-visible:ring-offset-2 focus-visible:ring-offset-[#0e0607]"
+                    className="cta-glow-red w-full min-h-[48px] py-3 px-4 rounded-xl text-sm font-semibold active:scale-[0.985] transition-all disabled:opacity-65 inline-flex items-center justify-center gap-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#ff3547] focus-visible:ring-offset-2 focus-visible:ring-offset-[#0e0607]"
                   >
                     {submitting ? (
                       <>
@@ -844,7 +844,7 @@ export const AuthActionScreen: React.FC = () => {
                   <button
                     type="submit"
                     disabled={submitting}
-                    className="w-full min-h-[48px] py-3 px-4 rounded-xl text-sm font-semibold text-white bg-gradient-to-r from-[#ff1428] to-[#c80014] hover:from-[#ff3547] hover:to-[#e00018] shadow-[0_10px_28px_-6px_rgba(255,20,40,0.62)] hover:shadow-[0_14px_34px_-4px_rgba(255,20,40,0.75)] active:scale-[0.985] transition-all disabled:opacity-65 inline-flex items-center justify-center gap-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#ff3547] focus-visible:ring-offset-2 focus-visible:ring-offset-[#0e0607]"
+                    className="cta-glow-red w-full min-h-[48px] py-3 px-4 rounded-xl text-sm font-semibold active:scale-[0.985] transition-all disabled:opacity-65 inline-flex items-center justify-center gap-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#ff3547] focus-visible:ring-offset-2 focus-visible:ring-offset-[#0e0607]"
                   >
                     {submitting ? (
                       <>
@@ -898,7 +898,7 @@ export const AuthActionScreen: React.FC = () => {
                 <button
                   type="button"
                   onClick={dismissAuthAction}
-                  className="w-full min-h-[48px] py-3 px-4 rounded-xl text-sm font-semibold text-white bg-gradient-to-r from-[#ff1428] to-[#c80014] hover:from-[#ff3547] hover:to-[#e00018] shadow-[0_10px_28px_-6px_rgba(255,20,40,0.62)] hover:shadow-[0_14px_34px_-4px_rgba(255,20,40,0.75)] active:scale-[0.985] transition-all inline-flex items-center justify-center gap-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#ff3547]"
+                  className="cta-glow-red w-full min-h-[48px] py-3 px-4 rounded-xl text-sm font-semibold active:scale-[0.985] transition-all inline-flex items-center justify-center gap-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#ff3547]"
                 >
                   <span>Return to Website</span>
                   <ArrowRight className="w-4 h-4" />
@@ -917,7 +917,7 @@ export const AuthActionScreen: React.FC = () => {
                     Password Updated!
                   </h1>
                   <p className="text-xs sm:text-sm text-zinc-300 leading-relaxed">
-                    Your Arefin&apos;s Pen password has been changed and this
+                    Your Arefin Mart password has been changed and this
                     reset link has expired for your security.
                   </p>
                 </div>
@@ -928,7 +928,7 @@ export const AuthActionScreen: React.FC = () => {
                       dismissAuthAction();
                       setIsAuthModalOpen(true);
                     }}
-                    className="w-full min-h-[48px] py-3 px-4 rounded-xl text-sm font-semibold text-white bg-gradient-to-r from-[#ff1428] to-[#c80014] hover:from-[#ff3547] hover:to-[#e00018] shadow-[0_10px_28px_-6px_rgba(255,20,40,0.62)] hover:shadow-[0_14px_34px_-4px_rgba(255,20,40,0.75)] active:scale-[0.985] transition-all inline-flex items-center justify-center gap-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#ff3547]"
+                    className="cta-glow-red w-full min-h-[48px] py-3 px-4 rounded-xl text-sm font-semibold active:scale-[0.985] transition-all inline-flex items-center justify-center gap-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#ff3547]"
                   >
                     <span>Sign In with New Password</span>
                     <ArrowRight className="w-4 h-4" />
@@ -979,7 +979,7 @@ export const AuthActionScreen: React.FC = () => {
                     <button
                       type="button"
                       onClick={openForgotPasswordFlow}
-                      className="w-full min-h-[48px] py-3 px-4 rounded-xl text-sm font-semibold text-white bg-gradient-to-r from-[#ff1428] to-[#c80014] hover:from-[#ff3547] hover:to-[#e00018] shadow-[0_10px_28px_-6px_rgba(255,20,40,0.62)] hover:shadow-[0_14px_34px_-4px_rgba(255,20,40,0.75)] active:scale-[0.985] transition-all inline-flex items-center justify-center gap-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#ff3547]"
+                      className="cta-glow-red w-full min-h-[48px] py-3 px-4 rounded-xl text-sm font-semibold active:scale-[0.985] transition-all inline-flex items-center justify-center gap-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#ff3547]"
                     >
                       <RefreshCw className="w-4 h-4" />
                       <span>Request New Reset Link</span>
@@ -992,7 +992,7 @@ export const AuthActionScreen: React.FC = () => {
                     className={
                       isReset
                         ? 'w-full min-h-[42px] py-2 px-3 rounded-xl border border-zinc-800 bg-[#090405] hover:border-[#ff1428]/50 text-xs font-semibold text-zinc-300 hover:text-white transition-colors inline-flex items-center justify-center gap-1.5'
-                        : 'w-full min-h-[48px] py-3 px-4 rounded-xl text-sm font-semibold text-white bg-gradient-to-r from-[#ff1428] to-[#c80014] hover:from-[#ff3547] hover:to-[#e00018] shadow-[0_10px_28px_-6px_rgba(255,20,40,0.62)] hover:shadow-[0_14px_34px_-4px_rgba(255,20,40,0.75)] active:scale-[0.985] transition-all inline-flex items-center justify-center gap-2'
+                        : 'cta-glow-red w-full min-h-[48px] py-3 px-4 rounded-xl text-sm font-semibold active:scale-[0.985] transition-all inline-flex items-center justify-center gap-2'
                     }
                   >
                     <span>Return to Website</span>

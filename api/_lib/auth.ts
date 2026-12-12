@@ -3,10 +3,19 @@ import fs from 'node:fs';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import path from 'node:path';
 import nodemailer from 'nodemailer';
+import {
+  buildEmailVerificationTemplate,
+  buildPasswordResetTemplate,
+} from './emailTemplates';
+import {
+  getFirebaseAdminAuth,
+  isAdminSdkPermissionOrCredentialError,
+} from './firebaseAdmin';
 
-export const OTP_TTL_MS = 10 * 60 * 1000;
+export const OTP_TTL_MS = 5 * 60 * 1000;
 export const OTP_RESEND_COOLDOWN_MS = 60 * 1000;
 export const OTP_MAX_ATTEMPTS = 5;
+export const RESET_RESEND_COOLDOWN_MS = 60 * 1000;
 
 const ADMIN_RATE_LIMIT_MAX_ATTEMPTS = 5;
 const ADMIN_RATE_LIMIT_WINDOW_MS = 15 * 60 * 1000;
@@ -60,6 +69,7 @@ interface SharedAuthMemoryState {
   otpStore: Map<string, OtpRecord>;
   consumedJtis: Map<string, number>;
   jtiAttemptsLeft: Map<string, number>;
+  passwordResetCooldowns: Map<string, number>;
   claimedAdminCodeRecord: ClaimedAdminCodeRecord | null;
   adminCodeRateLimits: Map<string, RateLimitRecord>;
   verifiedAdminUids: Set<string>;
@@ -76,6 +86,7 @@ const authState: SharedAuthMemoryState =
     otpStore: new Map<string, OtpRecord>(),
     consumedJtis: new Map<string, number>(),
     jtiAttemptsLeft: new Map<string, number>(),
+    passwordResetCooldowns: new Map<string, number>(),
     claimedAdminCodeRecord: null,
     adminCodeRateLimits: new Map<string, RateLimitRecord>(),
     verifiedAdminUids: new Set<string>(),
@@ -229,14 +240,92 @@ export function getEmailTransportStatus(): {
   return { configured: false, provider: null };
 }
 
+function sanitizeOriginCandidate(raw?: string | null): string | null {
+  if (!raw || typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+      return null;
+    }
+    return parsed.origin;
+  } catch {
+    return null;
+  }
+}
+
+export function resolveAppBaseUrl(req: ApiRequest): string {
+  const envAppUrl = sanitizeOriginCandidate(cleanEnvSecret(process.env.APP_URL));
+
+  const originHeader = Array.isArray(req.headers.origin)
+    ? req.headers.origin[0]
+    : req.headers.origin;
+  const fromOrigin = sanitizeOriginCandidate(originHeader);
+  if (fromOrigin) return fromOrigin;
+
+  const forwardedHost = req.headers['x-forwarded-host'];
+  const rawHost = Array.isArray(forwardedHost)
+    ? forwardedHost[0]
+    : forwardedHost || req.headers.host;
+  if (typeof rawHost === 'string') {
+    const host = rawHost.split(',')[0].trim();
+    if (/^[a-zA-Z0-9.-]+(:\d{1,5})?$/.test(host)) {
+      const forwardedProto = req.headers['x-forwarded-proto'];
+      const rawProto = Array.isArray(forwardedProto)
+        ? forwardedProto[0]
+        : forwardedProto;
+      const proto =
+        rawProto === 'http' || host.startsWith('localhost') || host.startsWith('127.0.0.1')
+          ? 'http'
+          : 'https';
+      const fromHost = sanitizeOriginCandidate(`${proto}://${host}`);
+      if (fromHost) return fromHost;
+    }
+  }
+
+  return envAppUrl || 'https://arefinmart.vercel.app';
+}
+
 export async function verifyFirebaseBearerToken(req: ApiRequest): Promise<VerifiedFirebaseUser | null> {
   const authHeader = req.headers.authorization;
   if (!authHeader || !authHeader.startsWith('Bearer ')) {
     return null;
   }
   const idToken = authHeader.slice('Bearer '.length).trim();
+  if (!idToken || idToken.length > 8192) {
+    return null;
+  }
+
+  try {
+    const decoded = await getFirebaseAdminAuth().verifyIdToken(idToken);
+    if (!decoded?.uid || !decoded?.email) {
+      return null;
+    }
+    return {
+      uid: decoded.uid,
+      email: decoded.email.trim().toLowerCase(),
+      emailVerified: Boolean(decoded.email_verified),
+      displayName: typeof decoded.name === 'string' ? decoded.name.trim() : undefined,
+    };
+  } catch (adminErr) {
+    const adminCode =
+      typeof adminErr === 'object' && adminErr !== null && 'code' in adminErr
+        ? String((adminErr as { code?: unknown }).code || '').toLowerCase()
+        : '';
+    if (
+      adminCode.includes('id-token-expired') ||
+      adminCode.includes('id-token-revoked') ||
+      adminCode.includes('argument-error') ||
+      adminCode.includes('invalid-id-token') ||
+      adminCode.includes('user-disabled')
+    ) {
+      return null;
+    }
+  }
+
   const firebaseApiKey = readFirebaseApiKey();
-  if (!idToken || idToken.length > 8192 || !firebaseApiKey) {
+  if (!firebaseApiKey) {
     return null;
   }
 
@@ -274,15 +363,6 @@ export async function verifyFirebaseBearerToken(req: ApiRequest): Promise<Verifi
   } catch {
     return null;
   }
-}
-
-function escapeHtml(text: string): string {
-  return text
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
 }
 
 function hashOtp(uid: string, email: string, jti: string, code: string): Buffer {
@@ -354,50 +434,13 @@ function pruneExpiredOtps(): void {
   }
 }
 
-export async function sendVerificationCodeEmail(params: {
+async function sendTransactionalEmail(params: {
   toEmail: string;
-  recipientName?: string;
-  code: string;
+  subject: string;
+  text: string;
+  html: string;
 }): Promise<void> {
-  const { toEmail, recipientName, code } = params;
-  const safeName = escapeHtml(recipientName || 'Customer');
-  const safeCode = escapeHtml(code);
-  const subject = `${code} is your Arefin Mart verification code`;
-
-  const textBody = [
-    `Hello ${recipientName || 'Customer'},`,
-    '',
-    `Your Arefin Mart 6-digit email verification code is: ${code}`,
-    '',
-    'Copy this code and paste it on the website to verify your email address.',
-    'This code expires in 10 minutes. If you did not request this code, you can ignore this email.',
-    '',
-    'Arefin Mart',
-  ].join('\n');
-
-  const htmlBody = `
-    <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; background:#09090b; color:#fafafa; padding:32px 20px;">
-      <div style="max-width:460px; margin:0 auto; background:#111114; border:1px solid rgba(255,20,40,0.35); border-radius:16px; padding:28px;">
-        <p style="margin:0 0 6px; font-size:12px; letter-spacing:0.12em; text-transform:uppercase; color:#ff4d5d; font-weight:700;">
-          Arefin Mart
-        </p>
-        <h1 style="margin:0 0 14px; font-size:20px; font-weight:700; color:#ffffff;">
-          Verify your email address
-        </h1>
-        <p style="margin:0 0 18px; font-size:14px; line-height:1.6; color:#a1a1aa;">
-          Hello ${safeName}, copy the 6-digit verification code below and paste it back into the Arefin Mart verification box:
-        </p>
-        <div style="margin:0 0 18px; padding:16px; background:#050507; border:1px solid rgba(255,255,255,0.12); border-radius:12px; text-align:center;">
-          <span style="font-family:'Courier New', monospace; font-size:32px; font-weight:700; letter-spacing:0.25em; color:#ffffff;">
-            ${safeCode}
-          </span>
-        </div>
-        <p style="margin:0; font-size:12px; line-height:1.5; color:#71717a;">
-          This code expires in 10 minutes and can only be used once. If you did not request this verification code, please ignore this email.
-        </p>
-      </div>
-    </div>
-  `;
+  const { toEmail, subject, text, html } = params;
 
   const rawSmtpUser = cleanEnvSecret(process.env.SMTP_USER);
   const rawSmtpPass = cleanEnvSecret(process.env.SMTP_PASS);
@@ -420,8 +463,8 @@ export async function sendVerificationCodeEmail(params: {
       from: fromAddress,
       to: toEmail,
       subject,
-      text: textBody,
-      html: htmlBody,
+      text,
+      html,
     });
     return;
   }
@@ -440,8 +483,8 @@ export async function sendVerificationCodeEmail(params: {
         from: fromAddress,
         to: [toEmail],
         subject,
-        text: textBody,
-        html: htmlBody,
+        text,
+        html,
       }),
     });
     if (!resp.ok) {
@@ -451,6 +494,53 @@ export async function sendVerificationCodeEmail(params: {
   }
 
   throw new Error('EMAIL_TRANSPORT_NOT_CONFIGURED');
+}
+
+export async function sendVerificationCodeEmail(params: {
+  toEmail: string;
+  recipientName?: string;
+  code: string;
+  verificationUrl?: string;
+  appBaseUrl?: string;
+}): Promise<void> {
+  const template = buildEmailVerificationTemplate({
+    recipientName: params.recipientName,
+    recipientEmail: params.toEmail,
+    otpCode: params.code,
+    verificationUrl: params.verificationUrl,
+    appBaseUrl: params.appBaseUrl || 'https://arefinmart.vercel.app',
+    expiresInMinutes: Math.round(OTP_TTL_MS / 60000),
+  });
+
+  await sendTransactionalEmail({
+    toEmail: params.toEmail,
+    subject: template.subject,
+    text: template.text,
+    html: template.html,
+  });
+}
+
+function isValidActionTokenParam(token?: unknown): token is string {
+  return typeof token === 'string' && /^[a-zA-Z0-9_-]{16,64}$/.test(token.trim());
+}
+
+function buildCustomActionUrl(params: {
+  appBaseUrl: string;
+  mode: 'verifyEmail' | 'resetPassword';
+  oobCode: string;
+  actionTokenId?: string | null;
+  expiresAtMs: number;
+}): string {
+  const url = new URL(params.appBaseUrl);
+  url.pathname = '/';
+  url.searchParams.set('mode', params.mode);
+  url.searchParams.set('oobCode', params.oobCode);
+  if (params.actionTokenId) {
+    url.searchParams.set('tid', params.actionTokenId);
+  }
+  url.searchParams.set('actionType', params.mode);
+  url.searchParams.set('exp', String(params.expiresAtMs));
+  return url.toString();
 }
 
 export async function handleEmailOtpStatus(res: ApiResponse): Promise<void> {
@@ -484,9 +574,16 @@ export async function handleSendEmailOtp(req: ApiRequest, res: ApiResponse): Pro
     return;
   }
 
-  const body = await readJsonBody<{ challengeToken?: unknown }>(req);
+  const body = await readJsonBody<{
+    challengeToken?: unknown;
+    actionTokenId?: unknown;
+    actionExpMs?: unknown;
+  }>(req);
   const previousChallengeToken =
     typeof body.challengeToken === 'string' ? body.challengeToken : '';
+  const actionTokenId = isValidActionTokenParam(body.actionTokenId)
+    ? body.actionTokenId.trim()
+    : null;
 
   const now = Date.now();
   const existingMem = authState.otpStore.get(verifiedUser.uid);
@@ -518,8 +615,43 @@ export async function handleSendEmailOtp(req: ApiRequest, res: ApiResponse): Pro
   const code = String(crypto.randomInt(100000, 1000000));
   const jti = crypto.randomBytes(16).toString('hex');
   const otpHashBuf = hashOtp(verifiedUser.uid, verifiedUser.email, jti, code);
-  const expiresAt = now + OTP_TTL_MS;
+  const requestedExpMs =
+    typeof body.actionExpMs === 'number' &&
+    Number.isFinite(body.actionExpMs) &&
+    body.actionExpMs > now &&
+    body.actionExpMs <= now + OTP_TTL_MS
+      ? body.actionExpMs
+      : now + OTP_TTL_MS;
+  const expiresAt = requestedExpMs;
   const resendAvailableAt = now + OTP_RESEND_COOLDOWN_MS;
+  const appBaseUrl = resolveAppBaseUrl(req);
+
+  let verificationUrl: string | undefined;
+  try {
+    const continueUrlObj = new URL(appBaseUrl);
+    if (actionTokenId) {
+      continueUrlObj.searchParams.set('tid', actionTokenId);
+    }
+    continueUrlObj.searchParams.set('actionType', 'verifyEmail');
+    continueUrlObj.searchParams.set('exp', String(expiresAt));
+
+    const firebaseVerifyLink = await getFirebaseAdminAuth().generateEmailVerificationLink(
+      verifiedUser.email,
+      { url: continueUrlObj.toString(), handleCodeInApp: false }
+    );
+    const oobCode = new URL(firebaseVerifyLink).searchParams.get('oobCode')?.trim();
+    if (oobCode) {
+      verificationUrl = buildCustomActionUrl({
+        appBaseUrl,
+        mode: 'verifyEmail',
+        oobCode,
+        actionTokenId,
+        expiresAtMs: expiresAt,
+      });
+    }
+  } catch {
+    // If IAM isn't ready for generateEmailVerificationLink, still deliver the 6-digit OTP email.
+  }
 
   const record: OtpRecord = {
     jti,
@@ -549,14 +681,17 @@ export async function handleSendEmailOtp(req: ApiRequest, res: ApiResponse): Pro
       toEmail: verifiedUser.email,
       recipientName: verifiedUser.displayName,
       code,
+      verificationUrl,
+      appBaseUrl,
     });
 
     sendJson(res, 200, {
       ok: true,
       email: verifiedUser.email,
       challengeToken,
+      hasDirectVerifyLink: Boolean(verificationUrl),
       cooldownSeconds: Math.round(OTP_RESEND_COOLDOWN_MS / 1000),
-      expiresInSeconds: Math.round(OTP_TTL_MS / 1000),
+      expiresInSeconds: Math.max(1, Math.round((expiresAt - now) / 1000)),
     });
   } catch (err) {
     authState.otpStore.delete(verifiedUser.uid);
@@ -704,6 +839,27 @@ export async function handleVerifyEmailOtp(req: ApiRequest, res: ApiResponse): P
     return;
   }
 
+  try {
+    await getFirebaseAdminAuth().updateUser(verifiedUser.uid, {
+      emailVerified: true,
+    });
+  } catch (adminErr) {
+    if (isAdminSdkPermissionOrCredentialError(adminErr)) {
+      sendJson(res, 503, {
+        ok: false,
+        code: 'ADMIN_SDK_PERMISSION_REQUIRED',
+        error:
+          'Firebase Admin SDK needs Authentication Admin permission on your Firebase project to mark accounts as verified. Please grant the role in Google Cloud IAM or click the verification button in your email.',
+      });
+      return;
+    }
+    sendJson(res, 500, {
+      ok: false,
+      error: 'Could not finalize email verification right now. Please try again.',
+    });
+    return;
+  }
+
   authState.consumedJtis.set(activeJti, activeExpiresAt);
   authState.jtiAttemptsLeft.delete(activeJti);
   if (validMem && validMem.jti === activeJti) {
@@ -713,8 +869,190 @@ export async function handleVerifyEmailOtp(req: ApiRequest, res: ApiResponse): P
   sendJson(res, 200, {
     ok: true,
     email: verifiedUser.email,
+    firebaseEmailVerified: true,
     verifiedAt: new Date().toISOString(),
   });
+}
+
+export async function handleSendPasswordReset(req: ApiRequest, res: ApiResponse): Promise<void> {
+  const transport = getEmailTransportStatus();
+  if (!transport.configured) {
+    sendJson(res, 503, {
+      ok: false,
+      code: 'EMAIL_TRANSPORT_NOT_CONFIGURED',
+      error:
+        'Gmail SMTP email sender is not configured yet. Add SMTP_USER and a 16-character Gmail App Password (SMTP_PASS) in your server / Vercel Environment Variables.',
+    });
+    return;
+  }
+
+  const body = await readJsonBody<{
+    email?: unknown;
+    actionTokenId?: unknown;
+    actionExpMs?: unknown;
+  }>(req);
+
+  const rawEmail = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
+  if (!rawEmail || rawEmail.length > 200 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(rawEmail)) {
+    sendJson(res, 400, {
+      ok: false,
+      error: 'Please enter a valid email address.',
+    });
+    return;
+  }
+
+  const now = Date.now();
+  const clientIp = getClientIp(req);
+  const ipCooldownUntil = authState.passwordResetCooldowns.get(`ip:${clientIp}`) || 0;
+  const emailCooldownUntil = authState.passwordResetCooldowns.get(`email:${rawEmail}`) || 0;
+  const activeCooldownUntil = Math.max(ipCooldownUntil, emailCooldownUntil);
+  if (activeCooldownUntil > now) {
+    const retryAfterSec = Math.max(1, Math.ceil((activeCooldownUntil - now) / 1000));
+    sendJson(res, 429, {
+      ok: false,
+      code: 'RESEND_COOLDOWN',
+      retryAfterSec,
+      error: `Please wait ${retryAfterSec}s before requesting another password reset email.`,
+    });
+    return;
+  }
+
+  const actionTokenId = isValidActionTokenParam(body.actionTokenId)
+    ? body.actionTokenId.trim()
+    : null;
+  const expiresAt =
+    typeof body.actionExpMs === 'number' &&
+    Number.isFinite(body.actionExpMs) &&
+    body.actionExpMs > now &&
+    body.actionExpMs <= now + OTP_TTL_MS
+      ? body.actionExpMs
+      : now + OTP_TTL_MS;
+  const appBaseUrl = resolveAppBaseUrl(req);
+
+  let userRecord: { email?: string; displayName?: string; disabled?: boolean } | null = null;
+  try {
+    const adminAuth = getFirebaseAdminAuth();
+    userRecord = await adminAuth.getUserByEmail(rawEmail);
+  } catch (lookupErr) {
+    const code =
+      typeof lookupErr === 'object' && lookupErr !== null && 'code' in lookupErr
+        ? String((lookupErr as { code?: unknown }).code || '').toLowerCase()
+        : '';
+    if (code.includes('user-not-found')) {
+      sendJson(res, 404, {
+        ok: false,
+        code: 'USER_NOT_FOUND',
+        error: 'No account was found with that email address.',
+      });
+      return;
+    }
+    if (isAdminSdkPermissionOrCredentialError(lookupErr)) {
+      sendJson(res, 503, {
+        ok: false,
+        code: 'ADMIN_SDK_PERMISSION_REQUIRED',
+        error:
+          'Firebase Admin SDK needs Authentication Admin permission on your Firebase project to generate custom reset emails.',
+      });
+      return;
+    }
+    sendJson(res, 500, {
+      ok: false,
+      error: 'Could not look up your account right now. Please try again.',
+    });
+    return;
+  }
+
+  if (userRecord.disabled) {
+    sendJson(res, 403, {
+      ok: false,
+      error: 'This account has been disabled.',
+    });
+    return;
+  }
+
+  let resetUrl = '';
+  try {
+    const continueUrlObj = new URL(appBaseUrl);
+    if (actionTokenId) {
+      continueUrlObj.searchParams.set('tid', actionTokenId);
+    }
+    continueUrlObj.searchParams.set('actionType', 'resetPassword');
+    continueUrlObj.searchParams.set('exp', String(expiresAt));
+
+    const firebaseResetLink = await getFirebaseAdminAuth().generatePasswordResetLink(
+      rawEmail,
+      { url: continueUrlObj.toString(), handleCodeInApp: false }
+    );
+    const oobCode = new URL(firebaseResetLink).searchParams.get('oobCode')?.trim();
+    if (!oobCode) {
+      throw new Error('MISSING_OOB_CODE');
+    }
+
+    resetUrl = buildCustomActionUrl({
+      appBaseUrl,
+      mode: 'resetPassword',
+      oobCode,
+      actionTokenId,
+      expiresAtMs: expiresAt,
+    });
+  } catch (linkErr) {
+    if (isAdminSdkPermissionOrCredentialError(linkErr)) {
+      sendJson(res, 503, {
+        ok: false,
+        code: 'ADMIN_SDK_PERMISSION_REQUIRED',
+        error:
+          'Firebase Admin SDK needs Authentication Admin permission on your Firebase project to generate custom reset links.',
+      });
+      return;
+    }
+    sendJson(res, 500, {
+      ok: false,
+      error: 'Could not generate a secure password reset link right now. Please try again.',
+    });
+    return;
+  }
+
+  const template = buildPasswordResetTemplate({
+    recipientName: userRecord.displayName,
+    recipientEmail: rawEmail,
+    resetUrl,
+    appBaseUrl,
+    expiresInMinutes: Math.round(OTP_TTL_MS / 60000),
+  });
+
+  try {
+    await sendTransactionalEmail({
+      toEmail: rawEmail,
+      subject: template.subject,
+      text: template.text,
+      html: template.html,
+    });
+
+    const cooldownUntil = now + RESET_RESEND_COOLDOWN_MS;
+    authState.passwordResetCooldowns.set(`email:${rawEmail}`, cooldownUntil);
+    authState.passwordResetCooldowns.set(`ip:${clientIp}`, now + 10_000);
+
+    sendJson(res, 200, {
+      ok: true,
+      emailSent: true,
+      cooldownSeconds: Math.round(RESET_RESEND_COOLDOWN_MS / 1000),
+      expiresInSeconds: Math.max(1, Math.round((expiresAt - now) / 1000)),
+    });
+  } catch (err) {
+    const errMsg = err instanceof Error ? err.message : '';
+    const isAuthFailure =
+      errMsg.includes('535') ||
+      errMsg.toLowerCase().includes('username and password not accepted') ||
+      errMsg.toLowerCase().includes('invalid login');
+
+    sendJson(res, 502, {
+      ok: false,
+      code: 'EMAIL_SEND_FAILED',
+      error: isAuthFailure
+        ? 'Gmail SMTP authentication failed. Check that SMTP_USER is your Gmail address and SMTP_PASS is a valid 16-character Gmail App Password.'
+        : 'We could not deliver the password reset email right now. Please try again.',
+    });
+  }
 }
 
 const ADMIN_SESSION_COOKIE = 'arefin_admin_session';

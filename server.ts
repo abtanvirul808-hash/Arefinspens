@@ -10,6 +10,7 @@ import {
   handleClaimAdmin,
   handleEmailOtpStatus,
   handleSendEmailOtp,
+  handleSendPasswordReset,
   handleSetupAdminCode,
   handleVerifyEmailOtp,
 } from './api/_lib/auth';
@@ -34,6 +35,10 @@ async function startServer(): Promise<void> {
 
   app.post('/api/auth/verify-email-otp', async (req: Request, res: Response) => {
     await handleVerifyEmailOtp(req, res);
+  });
+
+  app.post('/api/auth/send-password-reset', async (req: Request, res: Response) => {
+    await handleSendPasswordReset(req, res);
   });
 
   app.get('/api/auth/admin-code-status', async (_req: Request, res: Response) => {

@@ -285,7 +285,11 @@ export function clearAuthActionParamsFromUrl(): void {
     }
 
     if (changed) {
-      const nextUrl = `${url.pathname}${url.search}${nextHash}`;
+      const cleanPath =
+        url.pathname === '/__/auth/action' || url.pathname === '/auth/action'
+          ? '/'
+          : url.pathname;
+      const nextUrl = `${cleanPath}${url.search}${nextHash}`;
       window.history.replaceState({}, document.title, nextUrl);
     }
   } catch {

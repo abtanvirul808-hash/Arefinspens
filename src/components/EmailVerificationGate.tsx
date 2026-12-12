@@ -19,10 +19,13 @@ export const EmailVerificationGate: React.FC = () => {
     emailVerificationExpiresAtMs,
     resendFirebaseVerificationEmail,
     refreshFirebaseEmailVerification,
+    verifyEmailCode,
     logoutDemoUser,
     cancelEmailVerification,
   } = useStore();
 
+  const [otpCode, setOtpCode] = useState('');
+  const [verifyingOtp, setVerifyingOtp] = useState(false);
   const [checking, setChecking] = useState(false);
   const [resending, setResending] = useState(false);
   const [removing, setRemoving] = useState(false);
@@ -59,9 +62,32 @@ export const EmailVerificationGate: React.FC = () => {
   }, [emailVerificationExpiresAtMs]);
 
   const isLinkExpired = linkRemainingMs !== null && linkRemainingMs <= 0;
+  const cleanOtpDigits = otpCode.replace(/\D/g, '').slice(0, 6);
+
+  const handleSubmitOtp = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (verifyingOtp || checking || resending || removing) return;
+    setError(null);
+    setNotice(null);
+
+    if (cleanOtpDigits.length !== 6) {
+      setError('Please enter the 6-digit verification code from your email.');
+      return;
+    }
+
+    setVerifyingOtp(true);
+    try {
+      const res = await verifyEmailCode(cleanOtpDigits);
+      if (!res.ok) {
+        setError(res.error || 'Could not verify that code. Please check and try again.');
+      }
+    } finally {
+      setVerifyingOtp(false);
+    }
+  };
 
   const handleCheckVerified = async () => {
-    if (checking || resending || removing) return;
+    if (checking || verifyingOtp || resending || removing) return;
     setError(null);
     setNotice(null);
     setChecking(true);
@@ -70,9 +96,9 @@ export const EmailVerificationGate: React.FC = () => {
       if (!res.ok) {
         setError(
           isLinkExpired
-            ? 'Your 5-minute verification link has expired. Please click "Resend Verification Email" to receive a new link.'
+            ? 'Your 5-minute verification code/link has expired. Please click "Resend Verification Email" to receive a new email.'
             : res.error ||
-                'Your email is not verified yet. Please click the verification link in your inbox first.'
+                'Your email is not verified yet. Enter the 6-digit OTP or click the verification button in your email first.'
         );
       }
     } finally {
@@ -81,7 +107,7 @@ export const EmailVerificationGate: React.FC = () => {
   };
 
   const handleResend = async () => {
-    if (resending || checking || removing || cooldownLeft > 0) return;
+    if (resending || verifyingOtp || checking || removing || cooldownLeft > 0) return;
     setError(null);
     setNotice(null);
     setResending(true);
@@ -90,10 +116,11 @@ export const EmailVerificationGate: React.FC = () => {
       if (!res.ok) {
         setError(res.error || 'Could not resend verification email right now.');
       } else {
+        setOtpCode('');
         setNotice(
-          `A fresh Firebase verification link has been sent to ${
+          `A fresh 6-digit verification code and email link have been sent to ${
             unverifiedUserEmail || 'your email'
-          }. Please check your Inbox and Spam/Junk folder.`
+          } (expires in 5 minutes). Please check Inbox and Spam/Junk.`
         );
       }
     } finally {
@@ -102,7 +129,7 @@ export const EmailVerificationGate: React.FC = () => {
   };
 
   const handleDeleteUnverified = async () => {
-    if (removing || checking || resending) return;
+    if (removing || verifyingOtp || checking || resending) return;
     setError(null);
     setNotice(null);
     setRemoving(true);
@@ -142,25 +169,47 @@ export const EmailVerificationGate: React.FC = () => {
             Verify Your Email Address
           </h1>
           <p className="text-xs sm:text-sm text-[var(--text-secondary)] leading-relaxed">
-            To protect your account, please verify your email before accessing Arefin Mart.
+            Enter the 6-digit verification code or click the button in the email sent to{' '}
+            <span className="text-accent dark:text-accent-bright font-semibold break-all">
+              {unverifiedUserEmail}
+            </span>
+            .
           </p>
         </div>
 
-        <div className="p-3.5 rounded-xl border border-accent/35 bg-accent/5 space-y-2">
-          <p className="text-xs font-semibold text-[var(--text-main)] break-all">
-            Verification email sent to:{' '}
-            <span className="text-accent dark:text-accent-bright font-mono-num">
-              {unverifiedUserEmail}
-            </span>
-          </p>
-          <ol className="text-xs text-[var(--text-secondary)] space-y-1 list-decimal list-inside leading-relaxed">
-            <li>Open your email inbox (also check Spam, Junk, or Promotions).</li>
-            <li>Click the Firebase verification link within <strong className="text-[var(--text-main)]">5 minutes</strong> (each link expires once used).</li>
-            <li>
-              Return here and press <strong className="text-[var(--text-main)]">I&apos;ve Verified My Email</strong>.
-            </li>
-          </ol>
-        </div>
+        <form onSubmit={(e) => void handleSubmitOtp(e)} className="space-y-3" noValidate>
+          <div>
+            <label
+              htmlFor="gate-email-otp"
+              className="block text-xs font-semibold text-[var(--text-secondary)] mb-1.5"
+            >
+              6-Digit Verification Code
+            </label>
+            <input
+              id="gate-email-otp"
+              type="text"
+              inputMode="numeric"
+              autoComplete="one-time-code"
+              maxLength={6}
+              value={cleanOtpDigits}
+              onChange={(e) => {
+                setOtpCode(e.target.value.replace(/\D/g, '').slice(0, 6));
+                if (error) setError(null);
+              }}
+              placeholder="000000"
+              className="w-full min-h-[48px] px-4 py-2.5 rounded-xl bg-[var(--bg-card)] dark:bg-[#070304] border border-[var(--border-subtle)] text-center font-mono-num text-xl font-bold tracking-[0.35em] text-[var(--text-main)] focus:outline-none focus:border-accent"
+            />
+          </div>
+
+          <button
+            type="submit"
+            disabled={verifyingOtp || checking || resending || removing || cleanOtpDigits.length !== 6}
+            className="w-full min-h-[46px] py-2.5 px-4 rounded-xl text-sm font-semibold text-[var(--accent-cta-text)] cta-glow-red inline-flex items-center justify-center gap-2 disabled:opacity-60"
+          >
+            <CheckCircle2 className={`w-4 h-4 ${verifyingOtp ? 'animate-pulse' : ''}`} />
+            <span>{verifyingOtp ? 'Verifying Code...' : 'Verify 6-Digit Code'}</span>
+          </button>
+        </form>
 
         {linkRemainingMs !== null && (
           <div
@@ -174,8 +223,8 @@ export const EmailVerificationGate: React.FC = () => {
               <Clock className="w-3.5 h-3.5 shrink-0" />
               <span>
                 {isLinkExpired
-                  ? 'Verification link expired (5-minute limit)'
-                  : 'Verification link expires in'}
+                  ? 'Verification code/link expired (5-minute limit)'
+                  : 'Code & link expire in'}
               </span>
             </span>
             <span className="font-mono-num font-bold">
@@ -206,17 +255,17 @@ export const EmailVerificationGate: React.FC = () => {
           <button
             type="button"
             onClick={() => void handleCheckVerified()}
-            disabled={checking || resending || removing}
-            className="w-full min-h-[46px] py-2.5 px-4 rounded-xl text-sm font-semibold text-[var(--accent-cta-text)] cta-glow-red inline-flex items-center justify-center gap-2 disabled:opacity-60"
+            disabled={checking || verifyingOtp || resending || removing}
+            className="w-full min-h-[44px] py-2.5 px-4 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-card)] hover:border-accent text-xs sm:text-sm font-semibold text-[var(--text-main)] inline-flex items-center justify-center gap-2 transition-colors disabled:opacity-60"
           >
             <CheckCircle2 className={`w-4 h-4 ${checking ? 'animate-pulse' : ''}`} />
-            <span>{checking ? 'Checking Verification...' : "I've Verified My Email"}</span>
+            <span>{checking ? 'Checking Verification...' : "I've Verified via Email Link"}</span>
           </button>
 
           <button
             type="button"
             onClick={() => void handleResend()}
-            disabled={resending || checking || removing || cooldownLeft > 0}
+            disabled={resending || verifyingOtp || checking || removing || cooldownLeft > 0}
             className="w-full min-h-[44px] py-2.5 px-4 rounded-xl border border-accent/45 bg-accent/10 text-xs sm:text-sm font-semibold text-accent dark:text-accent-bright hover:bg-accent/20 inline-flex items-center justify-center gap-2 transition-colors disabled:opacity-55 disabled:cursor-not-allowed"
           >
             <RefreshCw className={`w-4 h-4 ${resending ? 'animate-spin' : ''}`} />
@@ -234,7 +283,7 @@ export const EmailVerificationGate: React.FC = () => {
           <button
             type="button"
             onClick={() => void logoutDemoUser()}
-            disabled={checking || resending || removing}
+            disabled={checking || verifyingOtp || resending || removing}
             className="min-h-[40px] py-2 px-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-card)] hover:border-accent text-xs font-semibold text-[var(--text-main)] inline-flex items-center justify-center gap-1.5 transition-colors disabled:opacity-60"
           >
             <LogOut className="w-3.5 h-3.5" />
@@ -243,7 +292,7 @@ export const EmailVerificationGate: React.FC = () => {
           <button
             type="button"
             onClick={() => void handleDeleteUnverified()}
-            disabled={checking || resending || removing}
+            disabled={checking || verifyingOtp || resending || removing}
             className="min-h-[40px] py-2 px-3 rounded-xl border border-rose-500/35 bg-rose-500/10 hover:bg-rose-500/15 text-xs font-semibold text-rose-500 inline-flex items-center justify-center gap-1.5 transition-colors disabled:opacity-60"
           >
             <Trash2 className="w-3.5 h-3.5" />
