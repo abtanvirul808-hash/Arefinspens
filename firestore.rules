@@ -37,7 +37,7 @@ service cloud.firestore {
     }
 
     function isAdmin() {
-      return isVerified() && request.auth.token.email.lower() == 'a.b.tanvirul808@gmail.com';
+      return isVerified() && request.auth.token.email.lower() == 'arefinmart1@gmail.com';
     }
 
     function isValidUsernameId(u) {
@@ -193,7 +193,7 @@ service cloud.firestore {
     }
 
     function isCustomerOrderStockDeduction() {
-      return isCustomer() &&
+      return isVerified() &&
         incoming().diff(existing()).affectedKeys().hasOnly(['inStock', 'stockCount', 'colors', 'orderCount', 'updatedAt']) &&
         existing().inStock == true &&
         existing().stockCount is number &&
@@ -264,7 +264,7 @@ service cloud.firestore {
     // Customer product ratings & public reviews (no PII stored)
     match /productRatings/{ratingId} {
       allow get, list: if true;
-      allow create: if isCustomer() &&
+      allow create: if isVerified() &&
         isValidId(ratingId) &&
         isValidProductRating(incoming()) &&
         incoming().id == ratingId &&
@@ -273,7 +273,7 @@ service cloud.firestore {
         exists(/databases/$(database)/documents/products/$(incoming().productId)) &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time;
-      allow update: if isCustomer() &&
+      allow update: if isVerified() &&
         isValidId(ratingId) &&
         isValidProductRating(incoming()) &&
         incoming().id == existing().id &&
@@ -284,21 +284,21 @@ service cloud.firestore {
         incoming().updatedAt == request.time;
       allow delete: if isValidId(ratingId) && (
         isAdmin() ||
-        (isCustomer() && existing().userId == request.auth.uid)
+        (isVerified() && existing().userId == request.auth.uid)
       );
     }
 
-    // Customer orders (contains PII): strictly isolated to owner (matching uid or sign-in email) or verified admin
+    // Customer orders (contains PII): strictly isolated to verified owner (matching uid or sign-in email) or verified admin
     match /orders/{orderId} {
       allow get: if isValidId(orderId) && (
         isAdmin() ||
-        (isCustomer() && existing().userId == request.auth.uid) ||
-        (isCustomer() && existing().userEmail == request.auth.token.email)
+        (isVerified() && existing().userId == request.auth.uid) ||
+        (isVerified() && existing().userEmail == request.auth.token.email)
       );
       allow list: if isAdmin() ||
-        (isCustomer() && resource.data.userId == request.auth.uid) ||
-        (isCustomer() && resource.data.userEmail == request.auth.token.email);
-      allow create: if isCustomer() &&
+        (isVerified() && resource.data.userId == request.auth.uid) ||
+        (isVerified() && resource.data.userEmail == request.auth.token.email);
+      allow create: if isVerified() &&
         isValidId(orderId) &&
         isValidOrder(incoming()) &&
         incoming().city in ['Sylhet Uposhahr', 'Al Amanah Academy'] &&
@@ -338,7 +338,7 @@ service cloud.firestore {
         incoming().email.lower() == request.auth.token.email.lower() &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time;
-      allow update: if isCustomer() &&
+      allow update: if isVerified() &&
         isValidId(uid) &&
         request.auth.uid == uid &&
         isValidUserProfile(incoming()) &&
@@ -483,7 +483,7 @@ service cloud.firestore {
     match /meta/{metaId} {
       allow get: if isValidId(metaId) && metaId != 'chatWidget';
       allow list: if false;
-      allow create: if isCustomer() &&
+      allow create: if isVerified() &&
         isValidId(metaId) &&
         metaId != 'chatWidget' &&
         isValidStoreMeta(incoming()) &&
@@ -492,7 +492,7 @@ service cloud.firestore {
           isAdmin() ||
           (metaId == 'orderCounter' && incoming().keys().hasOnly(['lastOrderNumber', 'updatedAt']) && incoming().lastOrderNumber == 1)
         );
-      allow update: if isCustomer() &&
+      allow update: if isVerified() &&
         isValidId(metaId) &&
         metaId != 'chatWidget' &&
         isValidStoreMeta(incoming()) &&
@@ -505,6 +505,55 @@ service cloud.firestore {
             incoming().lastOrderNumber == existing().lastOrderNumber + 1
           )
         );
+      allow delete: if false;
+    }
+
+    function isValidAuthActionLink(data) {
+      return data.keys().hasAll([
+        'id', 'type', 'expiresAtMs', 'consumed', 'createdAt', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'id', 'type', 'expiresAtMs', 'consumed', 'consumedAtMs', 'createdAt', 'updatedAt'
+      ]) &&
+      isValidId(data.id) &&
+      data.id.size() >= 16 &&
+      data.id.size() <= 64 &&
+      data.type in ['verifyEmail', 'resetPassword'] &&
+      data.expiresAtMs is int &&
+      data.expiresAtMs > 0 &&
+      data.expiresAtMs <= 9999999999999 &&
+      data.consumed is bool &&
+      (!('consumedAtMs' in data) || (data.consumedAtMs is int && data.consumedAtMs > 0 && data.consumedAtMs <= 9999999999999)) &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    // Non-PII 5-minute + single-use email action link tracking (direct get by >=16 char ID; list disabled)
+    match /authActionLinks/{tokenId} {
+      allow get: if isValidId(tokenId) && tokenId.size() >= 16 && tokenId.size() <= 64;
+      allow list: if false;
+      allow create: if isValidId(tokenId) &&
+        tokenId.size() >= 16 &&
+        tokenId.size() <= 64 &&
+        isValidAuthActionLink(incoming()) &&
+        incoming().id == tokenId &&
+        incoming().consumed == false &&
+        !('consumedAtMs' in incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(tokenId) &&
+        tokenId.size() >= 16 &&
+        tokenId.size() <= 64 &&
+        isValidAuthActionLink(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().type == existing().type &&
+        incoming().expiresAtMs == existing().expiresAtMs &&
+        incoming().createdAt == existing().createdAt &&
+        existing().consumed == false &&
+        incoming().consumed == true &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['consumed', 'consumedAtMs', 'updatedAt']) &&
+        incoming().updatedAt == request.time &&
+        request.time <= existing().createdAt + duration.value(5, 'm');
       allow delete: if false;
     }
 

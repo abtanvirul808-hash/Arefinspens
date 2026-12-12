@@ -253,6 +253,21 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["username", "email", "uid", "createdAt"]
+    },
+    "AuthActionLink": {
+      "title": "AuthActionLink",
+      "description": "Single-use, 5-minute expiring metadata token (containing no PII) paired with Firebase email verification and password reset links.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 16, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "type": { "type": "string", "enum": ["verifyEmail", "resetPassword"] },
+        "expiresAtMs": { "type": "integer" },
+        "consumed": { "type": "boolean" },
+        "consumedAtMs": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "type", "expiresAtMs", "consumed", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -283,6 +298,10 @@
     "/meta/{metaId}": {
       "schema": { "$ref": "#/entities/StoreMeta" },
       "description": "Storefront metadata including global serial order counter (#1, #2, #3...) and initial seed flag."
+    },
+    "/authActionLinks/{tokenId}": {
+      "schema": { "$ref": "#/entities/AuthActionLink" },
+      "description": "Non-PII, direct-get-only action link tracking records enforcing a strict 5-minute validity window and immediate single-use expiry after email verification or password reset."
     }
   }
 }

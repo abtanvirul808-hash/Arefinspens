@@ -39,7 +39,7 @@ export const auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
 
-export const ADMIN_ALLOWED_EMAILS: string[] = ['a.b.tanvirul808@gmail.com'];
+export const ADMIN_ALLOWED_EMAILS: string[] = ['arefinmart1@gmail.com'];
 
 export function isAuthorizedAdminEmail(email?: string | null): boolean {
   if (!email) return false;
@@ -105,6 +105,21 @@ export function formatLiveSyncError(
   }
   if (lower.includes('unauthorized-domain')) {
     return 'This site domain is not authorized in Firebase Authentication settings.';
+  }
+  if (lower.includes('too-many-requests')) {
+    return 'Too many requests right now. Please wait a minute and try again.';
+  }
+  if (lower.includes('user-not-found')) {
+    return 'No account was found with that email address.';
+  }
+  if (lower.includes('user-disabled')) {
+    return 'This account has been disabled.';
+  }
+  if (lower.includes('expired-action-code') || lower.includes('invalid-action-code')) {
+    return 'This email link has expired or was already used. Please request a new email.';
+  }
+  if (lower.includes('requires-recent-login')) {
+    return 'Please sign out and sign back in to finish this change.';
   }
   if (lower.includes('popup-closed-by-user')) {
     return 'Google sign-in popup was closed before finishing.';

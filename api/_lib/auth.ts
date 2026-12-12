@@ -719,7 +719,7 @@ export async function handleVerifyEmailOtp(req: ApiRequest, res: ApiResponse): P
 
 const ADMIN_SESSION_COOKIE = 'arefin_admin_session';
 const ADMIN_SESSION_TTL_MS = 12 * 60 * 60 * 1000;
-const BOOTSTRAP_ADMIN_EMAIL = 'a.b.tanvirul808@gmail.com';
+const BOOTSTRAP_ADMIN_EMAIL = 'arefinmart1@gmail.com';
 
 function isBootstrapAdmin(user: VerifiedFirebaseUser): boolean {
   return Boolean(user.emailVerified && user.email === BOOTSTRAP_ADMIN_EMAIL);

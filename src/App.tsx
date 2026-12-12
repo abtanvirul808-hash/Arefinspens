@@ -51,6 +51,16 @@ const SettingsPanel = lazy(() =>
 const AuthModal = lazy(() =>
   import('./components/StoreOverlays').then((m) => ({ default: m.AuthModal }))
 );
+const EmailVerificationGate = lazy(() =>
+  import('./components/EmailVerificationGate').then((m) => ({
+    default: m.EmailVerificationGate,
+  }))
+);
+const AuthActionScreen = lazy(() =>
+  import('./components/AuthActionScreen').then((m) => ({
+    default: m.AuthActionScreen,
+  }))
+);
 
 const RouteFallback: React.FC = () => (
   <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12">
@@ -81,6 +91,8 @@ const StorefrontShell: React.FC = () => {
     isAdminModalOpen,
     isSearchOpen,
     setIsSearchOpen,
+    isUnverifiedBlocked,
+    activeAuthAction,
   } = useStore();
 
   useEffect(() => {
@@ -163,6 +175,42 @@ const StorefrontShell: React.FC = () => {
   };
 
   const pageTransitionKey = route === 'product' ? `product-${selectedProductSlug}` : route;
+
+  if (activeAuthAction) {
+    return (
+      <div className="dark min-h-screen flex flex-col bg-[#050505] text-white relative overflow-x-clip">
+        <BackgroundCurves />
+        <Suspense
+          fallback={
+            <div className="min-h-screen flex items-center justify-center relative z-10 text-sm text-zinc-400">
+              Loading account security...
+            </div>
+          }
+        >
+          <AuthActionScreen />
+        </Suspense>
+        <ToastBanner />
+      </div>
+    );
+  }
+
+  if (isUnverifiedBlocked) {
+    return (
+      <div className="min-h-screen flex flex-col bg-[var(--bg-main)] text-[var(--text-main)] relative overflow-x-clip transition-colors duration-200">
+        <BackgroundCurves />
+        <Suspense
+          fallback={
+            <div className="min-h-screen flex items-center justify-center relative z-10 text-sm text-[var(--text-secondary)]">
+              Checking verification status...
+            </div>
+          }
+        >
+          <EmailVerificationGate />
+        </Suspense>
+        <ToastBanner />
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen flex flex-col bg-[var(--bg-main)] text-[var(--text-main)] relative overflow-x-clip transition-colors duration-200">

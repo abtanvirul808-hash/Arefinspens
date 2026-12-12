@@ -5,7 +5,7 @@ export const STORE_CONFIG = {
   currencyCode: 'BDT',
   // Editable business contact configuration (replace with live store details before launch)
   contact: {
-    email: 'a.b.tanvirul808@gmail.com',
+    email: 'arefinmart1@gmail.com',
     phone: '+8801886338818',
     address: 'House 24, Road 7, Dhanmondi, Dhaka 1205, Bangladesh (Configurable Address)',
     hours: 'Saturday – Thursday, 10:00 AM – 8:00 PM BST',
