@@ -14,32 +14,36 @@ export default defineConfig(() => {
     build: {
       outDir: 'dist',
       manifest: 'assets/manifest.json',
+      chunkSizeWarningLimit: 650,
       rolldownOptions: {
         output: {
           codeSplitting: {
             minSize: 20000,
             groups: [
               {
+                name: 'vendor-react',
+                test: /node_modules[\\/](react|react-dom|scheduler)[\\/]/,
+                priority: 40,
+              },
+              {
                 name: 'vendor-firebase-firestore',
-                test: /node_modules[\\/](@firebase[\\/]firestore|firebase[\\/]firestore)/,
-                minSize: 30000,
-                maxSize: 380000,
+                test: /node_modules[\\/](@firebase[\\/]firestore|firebase[\\/]firestore)[\\/]/,
                 priority: 30,
               },
               {
                 name: 'vendor-firebase-auth',
-                test: /node_modules[\\/](firebase|@firebase)/,
+                test: /node_modules[\\/](@firebase[\\/]auth|firebase[\\/]auth)[\\/]/,
+                priority: 25,
+              },
+              {
+                name: 'vendor-firebase-core',
+                test: /node_modules[\\/](firebase|@firebase|idb|tslib)[\\/]/,
                 priority: 20,
               },
               {
                 name: 'vendor-icons',
-                test: /node_modules[\\/]lucide-react/,
+                test: /node_modules[\\/]lucide-react[\\/]/,
                 priority: 15,
-              },
-              {
-                name: 'vendor-react',
-                test: /node_modules[\\/](react|react-dom)[\\/]/,
-                priority: 10,
               },
             ],
           },
