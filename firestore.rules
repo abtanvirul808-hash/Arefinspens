@@ -193,7 +193,7 @@ service cloud.firestore {
     }
 
     function isCustomerOrderStockDeduction() {
-      return isVerified() &&
+      return isCustomer() &&
         incoming().diff(existing()).affectedKeys().hasOnly(['inStock', 'stockCount', 'colors', 'orderCount', 'updatedAt']) &&
         existing().inStock == true &&
         existing().stockCount is number &&
@@ -264,7 +264,7 @@ service cloud.firestore {
     // Customer product ratings & public reviews (no PII stored)
     match /productRatings/{ratingId} {
       allow get, list: if true;
-      allow create: if isVerified() &&
+      allow create: if isCustomer() &&
         isValidId(ratingId) &&
         isValidProductRating(incoming()) &&
         incoming().id == ratingId &&
@@ -273,7 +273,7 @@ service cloud.firestore {
         exists(/databases/$(database)/documents/products/$(incoming().productId)) &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time;
-      allow update: if isVerified() &&
+      allow update: if isCustomer() &&
         isValidId(ratingId) &&
         isValidProductRating(incoming()) &&
         incoming().id == existing().id &&
@@ -284,21 +284,21 @@ service cloud.firestore {
         incoming().updatedAt == request.time;
       allow delete: if isValidId(ratingId) && (
         isAdmin() ||
-        (isVerified() && existing().userId == request.auth.uid)
+        (isCustomer() && existing().userId == request.auth.uid)
       );
     }
 
-    // Customer orders (contains PII): strictly isolated to owner (matching uid or verified sign-in email) or verified admin
+    // Customer orders (contains PII): strictly isolated to owner (matching uid or sign-in email) or verified admin
     match /orders/{orderId} {
       allow get: if isValidId(orderId) && (
         isAdmin() ||
-        (isVerified() && existing().userId == request.auth.uid) ||
-        (isVerified() && existing().userEmail == request.auth.token.email)
+        (isCustomer() && existing().userId == request.auth.uid) ||
+        (isCustomer() && existing().userEmail == request.auth.token.email)
       );
       allow list: if isAdmin() ||
-        (isVerified() && resource.data.userId == request.auth.uid) ||
-        (isVerified() && resource.data.userEmail == request.auth.token.email);
-      allow create: if isVerified() &&
+        (isCustomer() && resource.data.userId == request.auth.uid) ||
+        (isCustomer() && resource.data.userEmail == request.auth.token.email);
+      allow create: if isCustomer() &&
         isValidId(orderId) &&
         isValidOrder(incoming()) &&
         incoming().city in ['Sylhet Uposhahr', 'Al Amanah Academy'] &&
@@ -483,7 +483,7 @@ service cloud.firestore {
     match /meta/{metaId} {
       allow get: if isValidId(metaId) && metaId != 'chatWidget';
       allow list: if false;
-      allow create: if isVerified() &&
+      allow create: if isCustomer() &&
         isValidId(metaId) &&
         metaId != 'chatWidget' &&
         isValidStoreMeta(incoming()) &&
@@ -492,7 +492,7 @@ service cloud.firestore {
           isAdmin() ||
           (metaId == 'orderCounter' && incoming().keys().hasOnly(['lastOrderNumber', 'updatedAt']) && incoming().lastOrderNumber == 1)
         );
-      allow update: if isVerified() &&
+      allow update: if isCustomer() &&
         isValidId(metaId) &&
         metaId != 'chatWidget' &&
         isValidStoreMeta(incoming()) &&

@@ -4,6 +4,7 @@ import {
   ArrowRight,
   Check,
   CheckCircle2,
+  ClipboardPaste,
   Eye,
   EyeOff,
   KeyRound,
@@ -586,195 +587,6 @@ const GoogleMark: React.FC = () => (
   </svg>
 );
 
-export const EmailVerificationGate: React.FC = () => {
-  const {
-    isUnverifiedBlocked,
-    pendingEmailVerification,
-    emailOtpCooldownUntilMs,
-    sendEmailVerificationCode,
-    checkEmailVerificationStatus,
-    logoutDemoUser,
-    cancelEmailVerification,
-  } = useStore();
-
-  const [checkingStatus, setCheckingStatus] = useState(false);
-  const [sendingVerification, setSendingVerification] = useState(false);
-  const [deletingAccount, setDeletingAccount] = useState(false);
-  const [cooldownSecondsLeft, setCooldownSecondsLeft] = useState(0);
-  const [notice, setNotice] = useState<string | null>(null);
-  const [error, setError] = useState('');
-
-  useEffect(() => {
-    const syncRemaining = () => {
-      const remaining = Math.max(0, Math.ceil((emailOtpCooldownUntilMs - Date.now()) / 1000));
-      setCooldownSecondsLeft(remaining);
-    };
-    syncRemaining();
-    if (emailOtpCooldownUntilMs <= Date.now()) return;
-    const timer = window.setInterval(syncRemaining, 500);
-    return () => window.clearInterval(timer);
-  }, [emailOtpCooldownUntilMs]);
-
-  if (!isUnverifiedBlocked || !pendingEmailVerification) return null;
-
-  const handleCheckStatus = async () => {
-    if (checkingStatus || deletingAccount) return;
-    setError('');
-    setNotice(null);
-    setCheckingStatus(true);
-    try {
-      const res = await checkEmailVerificationStatus();
-      if (!res.ok) {
-        setError(
-          res.error ||
-            'Your email is not verified yet. Please click the verification link in your inbox first.'
-        );
-      }
-    } finally {
-      setCheckingStatus(false);
-    }
-  };
-
-  const handleResend = async () => {
-    if (sendingVerification || cooldownSecondsLeft > 0 || deletingAccount) return;
-    setError('');
-    setNotice(null);
-    setSendingVerification(true);
-    try {
-      const res = await sendEmailVerificationCode();
-      if (!res.ok) {
-        setError(res.error || 'Could not send verification email right now.');
-      } else {
-        setNotice(
-          `Verification email sent to ${pendingEmailVerification.email}! Please check your Inbox (and Spam/Junk folder) and click the link.`
-        );
-      }
-    } finally {
-      setSendingVerification(false);
-    }
-  };
-
-  const handleDeleteAccount = async () => {
-    if (deletingAccount) return;
-    setError('');
-    setDeletingAccount(true);
-    try {
-      await cancelEmailVerification();
-    } finally {
-      setDeletingAccount(false);
-    }
-  };
-
-  return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md"
-      role="dialog"
-      aria-modal="true"
-      aria-label="Verify Your Email Address"
-    >
-      <div className="animate-modal-in w-full max-w-md rounded-2xl border border-accent/45 bg-white dark:bg-[var(--bg-input)] p-5 sm:p-6 shadow-2xl space-y-4 max-h-[92dvh] overflow-y-auto">
-        <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-full bg-accent/15 border border-accent/40 flex items-center justify-center text-accent-bright shrink-0">
-            <Mail className="w-5 h-5" />
-          </div>
-          <div>
-            <h1 className="font-display text-lg font-bold text-[var(--text-main)]">
-              Verify Your Email to Access Arefin Mart
-            </h1>
-            <p className="text-xs text-[var(--text-secondary)]">
-              Unverified accounts cannot access the website.
-            </p>
-          </div>
-        </div>
-
-        <div className="p-3.5 rounded-xl border border-accent/35 bg-accent/5 space-y-2">
-          <p className="text-xs font-semibold text-[var(--text-main)] break-all">
-            Verification email sent to:{' '}
-            <span className="text-accent dark:text-accent-bright">
-              {pendingEmailVerification.email}
-            </span>
-          </p>
-          <ol className="text-xs text-[var(--text-secondary)] space-y-1 list-decimal list-inside leading-relaxed">
-            <li>Open your email inbox (check Spam / Promotions if needed).</li>
-            <li>Click the verification link sent by Firebase.</li>
-            <li>
-              Come back here and click{' '}
-              <strong className="text-[var(--text-main)]">I&apos;ve Verified — Continue</strong>.
-            </li>
-          </ol>
-        </div>
-
-        {notice && (
-          <p className="text-xs font-medium text-emerald-500 bg-emerald-500/10 border border-emerald-500/35 rounded-xl px-3 py-2">
-            {notice}
-          </p>
-        )}
-
-        {error && (
-          <p className="text-xs font-medium text-rose-500 bg-rose-500/10 border border-rose-500/35 rounded-xl px-3 py-2">
-            {error}
-          </p>
-        )}
-
-        <div className="space-y-2.5">
-          <button
-            type="button"
-            onClick={() => void handleCheckStatus()}
-            disabled={checkingStatus || deletingAccount}
-            className="w-full min-h-[44px] py-2.5 px-4 rounded-xl text-sm font-semibold text-[var(--accent-cta-text)] cta-glow-red inline-flex items-center justify-center gap-2 disabled:opacity-60"
-          >
-            <CheckCircle2 className="w-4 h-4" />
-            <span>
-              {checkingStatus ? 'Checking Verification...' : "I've Verified — Continue"}
-            </span>
-          </button>
-
-          <div className="grid grid-cols-2 gap-2">
-            <button
-              type="button"
-              onClick={() => void handleResend()}
-              disabled={sendingVerification || cooldownSecondsLeft > 0 || deletingAccount}
-              className="min-h-[40px] py-2 px-3 rounded-xl border border-accent/45 bg-accent/10 text-xs font-semibold text-accent dark:text-accent-bright hover:bg-accent/20 inline-flex items-center justify-center gap-1.5 disabled:opacity-55 disabled:cursor-not-allowed"
-            >
-              <RefreshCw
-                className={`w-3.5 h-3.5 ${sendingVerification ? 'animate-spin' : ''}`}
-              />
-              <span>
-                {sendingVerification
-                  ? 'Sending...'
-                  : cooldownSecondsLeft > 0
-                  ? `Resend (${cooldownSecondsLeft}s)`
-                  : 'Resend Verification Email'}
-              </span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => void logoutDemoUser()}
-              disabled={deletingAccount}
-              className="min-h-[40px] py-2 px-3 rounded-xl border border-[var(--border-subtle)] text-xs font-semibold text-[var(--text-main)] hover:border-accent inline-flex items-center justify-center gap-1.5 disabled:opacity-55"
-            >
-              <LogOut className="w-3.5 h-3.5" />
-              <span>Sign Out</span>
-            </button>
-          </div>
-
-          <button
-            type="button"
-            onClick={() => void handleDeleteAccount()}
-            disabled={deletingAccount}
-            className="w-full min-h-[38px] py-2 px-3 rounded-xl border border-rose-500/40 bg-rose-500/10 text-xs font-semibold text-rose-500 hover:bg-rose-500/15 transition-colors disabled:opacity-60"
-          >
-            {deletingAccount
-              ? 'Deleting Unverified Account...'
-              : "Can't Verify? Delete Unverified Account"}
-          </button>
-        </div>
-      </div>
-    </div>
-  );
-};
-
 export const AuthModal: React.FC = () => {
   const {
     isAuthModalOpen,
@@ -796,18 +608,18 @@ export const AuthModal: React.FC = () => {
     completeGoogleAdminPrompt,
     setIsAdminModalOpen,
     isEmailOtpVerified,
+    emailOtpServiceConfigured,
     pendingEmailVerification,
     emailOtpCooldownUntilMs,
     sendEmailVerificationCode,
-    checkEmailVerificationStatus,
-    sendPasswordReset,
+    verifyEmailCode,
     cancelEmailVerification,
     wishlist,
     orders,
     navigate,
   } = useStore();
 
-  const [mode, setMode] = useState<'login' | 'register' | 'forgot-password'>('login');
+  const [mode, setMode] = useState<'login' | 'register'>('login');
 
   // Login form state
   const [identifier, setIdentifier] = useState('');
@@ -834,16 +646,11 @@ export const AuthModal: React.FC = () => {
   const [postGoogleAdminError, setPostGoogleAdminError] = useState('');
   const [postGoogleAdminLoading, setPostGoogleAdminLoading] = useState(false);
 
-  // Firebase email verification & password reset state
+  // Email OTP verification state
+  const [emailOtpCode, setEmailOtpCode] = useState('');
   const [sendingCode, setSendingCode] = useState(false);
   const [cooldownSecondsLeft, setCooldownSecondsLeft] = useState(0);
   const [emailSendNotice, setEmailSendNotice] = useState<string | null>(null);
-  const [resetIdentifier, setResetIdentifier] = useState('');
-  const [resetLoading, setResetLoading] = useState(false);
-  const [resetError, setResetError] = useState('');
-  const [resetSuccessEmail, setResetSuccessEmail] = useState<string | null>(null);
-  const [resetCooldownUntilMs, setResetCooldownUntilMs] = useState(0);
-  const [resetCooldownLeft, setResetCooldownLeft] = useState(0);
 
   const [usernameExistsNotice, setUsernameExistsNotice] = useState<string | null>(null);
   const [accountConflict, setAccountConflict] = useState<'username' | 'email' | 'both' | null>(null);
@@ -880,21 +687,11 @@ export const AuthModal: React.FC = () => {
     return () => window.clearInterval(timer);
   }, [emailOtpCooldownUntilMs]);
 
-  useEffect(() => {
-    const syncResetCooldown = () => {
-      const remaining = Math.max(0, Math.ceil((resetCooldownUntilMs - Date.now()) / 1000));
-      setResetCooldownLeft(remaining);
-    };
-    syncResetCooldown();
-    if (resetCooldownUntilMs <= Date.now()) return;
-    const timer = window.setInterval(syncResetCooldown, 500);
-    return () => window.clearInterval(timer);
-  }, [resetCooldownUntilMs]);
-
   if (!isAuthModalOpen) return null;
 
   const handleCloseModal = () => {
     if (pendingEmailVerification) {
+      setEmailOtpCode('');
       setEmailSendNotice(null);
       void cancelEmailVerification();
       return;
@@ -906,9 +703,6 @@ export const AuthModal: React.FC = () => {
       completeGoogleAdminPrompt('customer');
       return;
     }
-    if (mode === 'forgot-password') {
-      setMode('login');
-    }
     setAccountTab('info');
     setProfileEditError('');
     setClaimAdminCodeInput('');
@@ -918,9 +712,8 @@ export const AuthModal: React.FC = () => {
     setGoogleConfirmPassword('');
     setShowGoogleNewPassword(false);
     setAddPasswordError('');
+    setEmailOtpCode('');
     setEmailSendNotice(null);
-    setResetError('');
-    setResetSuccessEmail(null);
     setError('');
     setGoogleError('');
     setIsAuthModalOpen(false);
@@ -963,7 +756,7 @@ export const AuthModal: React.FC = () => {
         if (res.requiresEmailCode) {
           if (res.emailSent) {
             setEmailSendNotice(
-              'Verification link sent to your email. Click the link in your inbox and press Continue.'
+              '6-digit verification code sent to your email. Copy it from your inbox and paste it below.'
             );
           } else if (res.error) {
             setError(res.error);
@@ -1022,7 +815,7 @@ export const AuthModal: React.FC = () => {
         setUsernameExistsNotice(null);
         if (res.emailSent) {
           setEmailSendNotice(
-            'Account created! A verification link was sent to your email. Click the link in your inbox to continue.'
+            'Account created! A 6-digit verification code was sent to your email. Paste it below to finish.'
           );
         } else if (res.error) {
           setError(res.error);
@@ -1063,7 +856,7 @@ export const AuthModal: React.FC = () => {
         if (res.requiresEmailCode) {
           if (res.emailSent) {
             setEmailSendNotice(
-              'A verification link was sent to your email. Click it to continue.'
+              'A 6-digit verification code was sent to your email. Paste it below to finish.'
             );
           } else if (res.error) {
             setError(res.error);
@@ -1083,10 +876,10 @@ export const AuthModal: React.FC = () => {
     try {
       const res = await sendEmailVerificationCode();
       if (!res.ok) {
-        setError(res.error || 'Could not send verification email right now.');
+        setError(res.error || 'Could not send verification code right now.');
       } else {
         setEmailSendNotice(
-          'Verification email sent! Open your inbox (or Spam folder), click the link, and press Continue.'
+          '6-digit verification code sent! Copy it from your inbox and paste it below.'
         );
       }
     } finally {
@@ -1094,15 +887,17 @@ export const AuthModal: React.FC = () => {
     }
   };
 
-  const handleCheckVerificationStatus = async () => {
+  const handleVerifyEmailSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
     if (loading) return;
     setError('');
     setLoading(true);
     try {
-      const res = await checkEmailVerificationStatus();
+      const res = await verifyEmailCode(emailOtpCode);
       if (!res.ok) {
-        setError(res.error || 'Email is not verified yet.');
+        setError(res.error || 'Incorrect verification code.');
       } else {
+        setEmailOtpCode('');
         setEmailSendNotice(null);
       }
     } finally {
@@ -1110,21 +905,16 @@ export const AuthModal: React.FC = () => {
     }
   };
 
-  const handlePasswordResetSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (resetLoading || resetCooldownLeft > 0) return;
-    setResetError('');
-    setResetLoading(true);
+  const handlePasteCode = async () => {
     try {
-      const res = await sendPasswordReset(resetIdentifier);
-      if (!res.ok) {
-        setResetError(res.error || 'Could not send password reset email.');
-      } else {
-        setResetSuccessEmail(res.email || resetIdentifier.trim());
-        setResetCooldownUntilMs(Date.now() + 60_000);
+      const text = await navigator.clipboard.readText();
+      const digits = text.replace(/\D/g, '').slice(0, 6);
+      if (digits) {
+        setEmailOtpCode(digits);
+        setError('');
       }
-    } finally {
-      setResetLoading(false);
+    } catch {
+      // Clipboard read not available; ignore quietly
     }
   };
 
@@ -1193,8 +983,6 @@ export const AuthModal: React.FC = () => {
                 <Mail className="w-4 h-4" />
               ) : pendingGoogleAdminPrompt ? (
                 <ShieldCheck className="w-4 h-4" />
-              ) : mode === 'forgot-password' && !isCustomerSignedIn ? (
-                <KeyRound className="w-4 h-4" />
               ) : (
                 <User className="w-4 h-4" />
               )}
@@ -1208,8 +996,6 @@ export const AuthModal: React.FC = () => {
                   : 'Enter Admin Access Code'
                 : isCustomerSignedIn && demoUser
                 ? 'Customer Account'
-                : mode === 'forgot-password'
-                ? 'Reset Your Password'
                 : mode === 'login'
                 ? 'Sign In to Arefin Mart'
                 : 'Create Your Account'}
@@ -1230,16 +1016,19 @@ export const AuthModal: React.FC = () => {
             <div className="p-3.5 rounded-xl border border-accent/35 bg-accent/5 space-y-1.5">
               <p className="text-xs font-semibold text-[var(--text-main)] flex items-center gap-1.5">
                 <Mail className="w-3.5 h-3.5 text-accent shrink-0" />
-                <span>Verification link sent to: {pendingEmailVerification.email}</span>
+                <span>Verification code sent to: {pendingEmailVerification.email}</span>
               </p>
               <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
-                Open your email inbox (and Spam folder), click the Firebase verification link sent to{' '}
-                <strong className="text-[var(--text-main)]">
-                  {pendingEmailVerification.email}
-                </strong>
-                , then click <strong>I&apos;ve Verified — Continue</strong> below.
+                Copy the 6-digit verification code from your inbox (or Spam folder) and paste it
+                below to finish signing in.
               </p>
             </div>
+
+            {!emailOtpServiceConfigured && (
+              <p className="text-xs font-medium text-amber-500 bg-amber-500/10 border border-amber-500/35 rounded-xl px-3 py-2">
+                Email verification server is not configured yet.
+              </p>
+            )}
 
             {emailSendNotice && (
               <p className="text-xs font-medium text-emerald-500 bg-emerald-500/10 border border-emerald-500/35 rounded-xl px-3 py-2">
@@ -1247,46 +1036,81 @@ export const AuthModal: React.FC = () => {
               </p>
             )}
 
-            {error && (
-              <p className="text-xs font-medium text-rose-500 bg-rose-500/10 border border-rose-500/35 rounded-xl px-3 py-2">
-                {error}
-              </p>
-            )}
+            <form onSubmit={handleVerifyEmailSubmit} className="space-y-3" noValidate>
+              <div>
+                <div className="flex items-center justify-between gap-2 mb-1">
+                  <label
+                    htmlFor="auth-email-otp-code"
+                    className="block text-xs font-medium text-[var(--text-secondary)]"
+                  >
+                    6-Digit Verification Code *
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => void handlePasteCode()}
+                    className="text-[11px] font-semibold text-accent dark:text-accent-bright inline-flex items-center gap-1 hover:underline"
+                  >
+                    <ClipboardPaste className="w-3 h-3" />
+                    <span>Paste Code</span>
+                  </button>
+                </div>
+                <input
+                  id="auth-email-otp-code"
+                  type="text"
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
+                  maxLength={6}
+                  required
+                  autoFocus
+                  value={emailOtpCode}
+                  onChange={(e) => setEmailOtpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                  placeholder="000000"
+                  className="w-full min-h-[44px] px-3.5 py-2 rounded-xl bg-[var(--bg-input)] border border-[var(--border-subtle)] text-center text-lg font-mono-num tracking-[0.35em] text-[var(--text-main)] focus:outline-none focus:border-accent"
+                />
+              </div>
 
-            <div className="space-y-2">
+              {error && (
+                <p className="text-xs font-medium text-rose-500 bg-rose-500/10 border border-rose-500/35 rounded-xl px-3 py-2">
+                  {error}
+                </p>
+              )}
+
               <button
-                type="button"
-                onClick={() => void handleCheckVerificationStatus()}
-                disabled={loading}
+                type="submit"
+                disabled={loading || emailOtpCode.length !== 6}
                 className="w-full min-h-[44px] py-2.5 px-4 rounded-xl text-sm font-semibold text-[var(--accent-cta-text)] cta-glow-red disabled:opacity-60"
               >
-                {loading ? 'Checking Status...' : "I've Verified — Continue"}
+                {loading ? 'Verifying...' : 'Verify & Complete Sign-In'}
               </button>
+            </form>
 
-              <div className="grid grid-cols-2 gap-2">
-                <button
-                  type="button"
-                  onClick={() => void handleSendOrResendCode()}
-                  disabled={sendingCode || cooldownSecondsLeft > 0}
-                  className="min-h-[40px] py-2 px-3 rounded-xl border border-accent/45 bg-accent/10 text-xs font-semibold text-accent dark:text-accent-bright hover:bg-accent/20 inline-flex items-center justify-center gap-1.5 disabled:opacity-55 disabled:cursor-not-allowed"
-                >
-                  <RefreshCw className={`w-3.5 h-3.5 ${sendingCode ? 'animate-spin' : ''}`} />
-                  <span>
-                    {sendingCode
-                      ? 'Sending...'
-                      : cooldownSecondsLeft > 0
-                      ? `Resend (${cooldownSecondsLeft}s)`
-                      : 'Resend Verification Email'}
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void cancelEmailVerification()}
-                  className="min-h-[40px] py-2 px-3 rounded-xl border text-xs font-semibold transition-colors border-rose-500/40 bg-rose-500/10 text-rose-500 hover:bg-rose-500/15"
-                >
-                  Can&apos;t Verify? Delete Account
-                </button>
-              </div>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => void handleSendOrResendCode()}
+                disabled={sendingCode || cooldownSecondsLeft > 0}
+                className="min-h-[40px] py-2 px-3 rounded-xl border border-accent/45 bg-accent/10 text-xs font-semibold text-accent dark:text-accent-bright hover:bg-accent/20 inline-flex items-center justify-center gap-1.5 disabled:opacity-55 disabled:cursor-not-allowed"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${sendingCode ? 'animate-spin' : ''}`} />
+                <span>
+                  {sendingCode
+                    ? 'Sending...'
+                    : cooldownSecondsLeft > 0
+                    ? `Resend (${cooldownSecondsLeft}s)`
+                    : 'Resend Code'}
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setEmailOtpCode('');
+                  setEmailSendNotice(null);
+                  void cancelEmailVerification();
+                }}
+                className="min-h-[40px] py-2 px-3 rounded-xl border text-xs font-semibold transition-colors border-rose-500/40 bg-rose-500/10 text-rose-500 hover:bg-rose-500/15"
+              >
+                Can&apos;t Verify? Delete Account
+              </button>
             </div>
           </div>
         ) : pendingGoogleAdminPrompt ? (
@@ -2062,126 +1886,42 @@ export const AuthModal: React.FC = () => {
           </div>
         ) : (
           <>
-            {mode !== 'forgot-password' && (
-              <div className="grid grid-cols-2 p-1 rounded-xl bg-[var(--bg-card)] border border-[var(--border-subtle)]">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMode('login');
-                    setError('');
-                    setGoogleError('');
-                    setAccountConflict(null);
-                  }}
-                  className={`py-2 rounded-lg text-xs font-semibold transition-colors ${
-                    mode === 'login'
-                      ? 'bg-accent text-[var(--accent-cta-text)]'
-                      : 'text-[var(--text-secondary)] hover:text-[var(--text-main)]'
-                  }`}
-                >
-                  Sign In
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMode('register');
-                    setError('');
-                    setGoogleError('');
-                    setAccountConflict(null);
-                  }}
-                  className={`py-2 rounded-lg text-xs font-semibold transition-colors ${
-                    mode === 'register'
-                      ? 'bg-accent text-[var(--accent-cta-text)]'
-                      : 'text-[var(--text-secondary)] hover:text-[var(--text-main)]'
-                  }`}
-                >
-                  Create Account
-                </button>
-              </div>
-            )}
+            <div className="grid grid-cols-2 p-1 rounded-xl bg-[var(--bg-card)] border border-[var(--border-subtle)]">
+              <button
+                type="button"
+                onClick={() => {
+                  setMode('login');
+                  setError('');
+                  setGoogleError('');
+                  setAccountConflict(null);
+                }}
+                className={`py-2 rounded-lg text-xs font-semibold transition-colors ${
+                  mode === 'login'
+                    ? 'bg-accent text-[var(--accent-cta-text)]'
+                    : 'text-[var(--text-secondary)] hover:text-[var(--text-main)]'
+                }`}
+              >
+                Sign In
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setMode('register');
+                  setError('');
+                  setGoogleError('');
+                  setAccountConflict(null);
+                }}
+                className={`py-2 rounded-lg text-xs font-semibold transition-colors ${
+                  mode === 'register'
+                    ? 'bg-accent text-[var(--accent-cta-text)]'
+                    : 'text-[var(--text-secondary)] hover:text-[var(--text-main)]'
+                }`}
+              >
+                Create Account
+              </button>
+            </div>
 
-            {mode === 'forgot-password' ? (
-              <div className="space-y-4">
-                <div className="p-3.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-card)] space-y-1">
-                  <p className="text-xs font-semibold text-[var(--text-main)]">
-                    Forgot your password?
-                  </p>
-                  <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
-                    Enter your registered email address or username below and Firebase will send
-                    you a password reset link.
-                  </p>
-                </div>
-
-                <form onSubmit={handlePasswordResetSubmit} className="space-y-3.5" noValidate>
-                  <div>
-                    <label
-                      htmlFor="auth-reset-identifier"
-                      className="block text-xs font-medium text-[var(--text-secondary)] mb-1"
-                    >
-                      Email or Username *
-                    </label>
-                    <input
-                      id="auth-reset-identifier"
-                      type="text"
-                      autoComplete="username"
-                      required
-                      autoFocus
-                      value={resetIdentifier}
-                      onChange={(e) => {
-                        setResetIdentifier(e.target.value);
-                        if (resetError) setResetError('');
-                      }}
-                      placeholder="you@example.com or username"
-                      className="w-full min-h-[42px] px-3.5 py-2 rounded-xl bg-[var(--bg-input)] border border-[var(--border-subtle)] text-sm text-[var(--text-main)] focus:outline-none focus:border-accent"
-                    />
-                  </div>
-
-                  {resetSuccessEmail && (
-                    <div className="p-3 rounded-xl border border-emerald-500/35 bg-emerald-500/10 space-y-1">
-                      <p className="text-xs font-semibold text-emerald-500">
-                        Password reset email sent!
-                      </p>
-                      <p className="text-xs text-[var(--text-main)] leading-relaxed">
-                        Check the inbox (and Spam/Junk folder) for{' '}
-                        <strong>{resetSuccessEmail}</strong> and click the link to choose a new
-                        password.
-                      </p>
-                    </div>
-                  )}
-
-                  {resetError && (
-                    <p className="text-xs font-medium text-rose-500 bg-rose-500/10 border border-rose-500/35 rounded-xl px-3 py-2">
-                      {resetError}
-                    </p>
-                  )}
-
-                  <button
-                    type="submit"
-                    disabled={resetLoading || resetCooldownLeft > 0}
-                    className="w-full min-h-[44px] py-2.5 px-4 rounded-xl text-sm font-semibold text-[var(--accent-cta-text)] cta-glow-red disabled:opacity-60"
-                  >
-                    {resetLoading
-                      ? 'Sending Reset Email...'
-                      : resetCooldownLeft > 0
-                      ? `Resend Reset Email (${resetCooldownLeft}s)`
-                      : resetSuccessEmail
-                      ? 'Resend Reset Email'
-                      : 'Send Password Reset Email'}
-                  </button>
-                </form>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMode('login');
-                    setResetError('');
-                    setResetSuccessEmail(null);
-                  }}
-                  className="w-full text-center text-xs font-semibold text-[var(--text-secondary)] hover:text-accent dark:hover:text-accent-bright transition-colors py-1"
-                >
-                  ← Back to Sign In
-                </button>
-              </div>
-            ) : mode === 'login' ? (
+            {mode === 'login' ? (
               <div className="space-y-4">
                 <form onSubmit={handleLoginSubmit} className="space-y-3.5" noValidate>
                   <div>
@@ -2204,27 +1944,12 @@ export const AuthModal: React.FC = () => {
                   </div>
 
                   <div>
-                    <div className="flex items-center justify-between gap-2 mb-1">
-                      <label
-                        htmlFor="auth-login-password"
-                        className="block text-xs font-medium text-[var(--text-secondary)]"
-                      >
-                        Password *
-                      </label>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setMode('forgot-password');
-                          setResetIdentifier(identifier);
-                          setResetError('');
-                          setResetSuccessEmail(null);
-                          setError('');
-                        }}
-                        className="text-xs font-semibold text-accent dark:text-accent-bright hover:underline"
-                      >
-                        Forgot Password?
-                      </button>
-                    </div>
+                    <label
+                      htmlFor="auth-login-password"
+                      className="block text-xs font-medium text-[var(--text-secondary)] mb-1"
+                    >
+                      Password *
+                    </label>
                     <div className="relative">
                       <input
                         id="auth-login-password"

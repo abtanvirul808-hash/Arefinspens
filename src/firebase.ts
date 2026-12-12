@@ -82,9 +82,6 @@ export function formatLiveSyncError(
   if (lower.includes('email-already-in-use')) {
     return 'An account with this email address already exists. Please sign in instead.';
   }
-  if (lower.includes('user-not-found')) {
-    return 'No account was found with that email address.';
-  }
   if (
     lower.includes('invalid-credential') ||
     lower.includes('wrong-password')
@@ -97,12 +94,6 @@ export function formatLiveSyncError(
   if (lower.includes('invalid-email')) {
     return 'Please enter a valid email address.';
   }
-  if (lower.includes('too-many-requests')) {
-    return 'Too many requests right now. Please wait a minute and try again.';
-  }
-  if (lower.includes('unauthorized-continue-uri') || lower.includes('invalid-continue-uri')) {
-    return 'This site domain needs to be authorized in Firebase Authentication settings.';
-  }
   if (lower.includes('operation-not-allowed')) {
     return 'Email/Password sign-in needs to be enabled in Firebase Console (Authentication → Sign-in method → Email/Password). You can also use Google Sign-In.';
   }
@@ -111,9 +102,6 @@ export function formatLiveSyncError(
       return 'Firestore denied write access for your admin account. Please verify your Firestore security rules are deployed to this database.';
     }
     return 'Live sync permission denied. Please connect an authorized account.';
-  }
-  if (lower.includes('offline') || lower.includes('network')) {
-    return 'Unable to reach Firebase right now. Please check your internet connection.';
   }
   if (lower.includes('unauthorized-domain')) {
     return 'This site domain is not authorized in Firebase Authentication settings.';

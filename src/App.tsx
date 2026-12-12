@@ -51,9 +51,6 @@ const SettingsPanel = lazy(() =>
 const AuthModal = lazy(() =>
   import('./components/StoreOverlays').then((m) => ({ default: m.AuthModal }))
 );
-const EmailVerificationGate = lazy(() =>
-  import('./components/StoreOverlays').then((m) => ({ default: m.EmailVerificationGate }))
-);
 
 const RouteFallback: React.FC = () => (
   <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12">
@@ -84,8 +81,6 @@ const StorefrontShell: React.FC = () => {
     isAdminModalOpen,
     isSearchOpen,
     setIsSearchOpen,
-    isUnverifiedBlocked,
-    authLoading,
   } = useStore();
 
   useEffect(() => {
@@ -168,18 +163,6 @@ const StorefrontShell: React.FC = () => {
   };
 
   const pageTransitionKey = route === 'product' ? `product-${selectedProductSlug}` : route;
-
-  if (!authLoading && isUnverifiedBlocked) {
-    return (
-      <div className="min-h-screen flex flex-col bg-[var(--bg-main)] text-[var(--text-main)] relative overflow-x-clip transition-colors duration-200">
-        <BackgroundCurves />
-        <Suspense fallback={null}>
-          <EmailVerificationGate />
-        </Suspense>
-        <ToastBanner />
-      </div>
-    );
-  }
 
   return (
     <div className="min-h-screen flex flex-col bg-[var(--bg-main)] text-[var(--text-main)] relative overflow-x-clip transition-colors duration-200">
