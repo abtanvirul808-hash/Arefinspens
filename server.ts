@@ -11,7 +11,7 @@ import {
   handleSendEmailOtp,
   handleSendPasswordReset,
   handleVerifyEmailOtp,
-} from './api/_lib/auth';
+} from './api/_lib/auth.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);

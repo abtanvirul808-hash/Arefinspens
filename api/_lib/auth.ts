@@ -8,12 +8,12 @@ import {
   buildEmailVerificationOtpTemplate,
   buildPasswordResetTemplate,
   EMAIL_LOGO_CID,
-} from './emailTemplates';
+} from './emailTemplates.ts';
 import {
   getFirebaseAdminAuth,
   getFirebaseAdminFirestore,
   isAdminSdkPermissionOrCredentialError,
-} from './firebaseAdmin';
+} from './firebaseAdmin.ts';
 
 export const RESET_LINK_TTL_MS = 5 * 60 * 1000;
 export const RESET_RESEND_COOLDOWN_MS = 60 * 1000;
