@@ -6,13 +6,3 @@ coverage/
 *.log
 .env*
 !.env.example
-
-# Android build artifacts & release signing secrets
-android/.gradle/
-android/build/
-android/app/build/
-android/local.properties
-android/keystore.properties
-android/*.jks
-android/*.keystore
-android/app/release/

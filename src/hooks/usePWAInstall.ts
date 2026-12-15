@@ -1,5 +1,4 @@
 import { useEffect, useState } from 'react';
-import { isCapacitorNative } from '../utils/capacitorBridge';
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -13,7 +12,6 @@ export function usePWAInstall() {
 
   useEffect(() => {
     const isStandalone =
-      isCapacitorNative() ||
       window.matchMedia('(display-mode: standalone)').matches ||
       (window.navigator as unknown as { standalone?: boolean }).standalone === true;
     setIsInstalled(isStandalone);

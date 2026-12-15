@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { lazy, Suspense, useEffect, useRef } from 'react';
+import React, { lazy, Suspense, useEffect } from 'react';
 import { StoreProvider, useStore } from './context/StoreContext';
 import { BackgroundCurves } from './components/BackgroundCurves';
 import { Header } from './components/Header';
@@ -11,11 +11,6 @@ import { Footer } from './components/Footer';
 import { ToastBanner } from './components/ToastBanner';
 import { FloatingChatButton } from './components/FloatingChatButton';
 import { OfflineIndicator } from './components/PWAControls';
-import {
-  hideNativeSplashScreen,
-  isCapacitorNative,
-  syncNativeStatusBar,
-} from './utils/capacitorBridge';
 import { HomePage } from './pages/HomePage';
 
 const loadCataloguePage = () =>
@@ -90,114 +85,16 @@ const RouteFallback: React.FC = () => (
 const StorefrontShell: React.FC = () => {
   const {
     route,
-    navigate,
     selectedProductSlug,
     isCartDrawerOpen,
-    setIsCartDrawerOpen,
     isSettingsOpen,
-    setIsSettingsOpen,
     isAuthModalOpen,
-    setIsAuthModalOpen,
     isAdminModalOpen,
-    setIsAdminModalOpen,
     isSearchOpen,
     setIsSearchOpen,
     activeAuthAction,
     requiresEmailVerification,
-    preferences,
-    showToast,
   } = useStore();
-
-  const lastBackPressMsRef = useRef<number>(0);
-  const navStateRef = useRef({
-    route,
-    isSearchOpen,
-    isCartDrawerOpen,
-    isSettingsOpen,
-    isAuthModalOpen,
-    isAdminModalOpen,
-  });
-  navStateRef.current = {
-    route,
-    isSearchOpen,
-    isCartDrawerOpen,
-    isSettingsOpen,
-    isAuthModalOpen,
-    isAdminModalOpen,
-  };
-
-  useEffect(() => {
-    void hideNativeSplashScreen();
-  }, []);
-
-  useEffect(() => {
-    void syncNativeStatusBar(preferences.theme);
-  }, [preferences.theme]);
-
-  useEffect(() => {
-    if (!isCapacitorNative()) return;
-
-    let cancelled = false;
-    let removeBackListener: (() => Promise<void>) | undefined;
-
-    void import('@capacitor/app')
-      .then(async ({ App: CapApp }) => {
-        if (cancelled) return;
-        const handle = await CapApp.addListener('backButton', ({ canGoBack }) => {
-          const state = navStateRef.current;
-
-          if (state.isSearchOpen) {
-            setIsSearchOpen(false);
-            return;
-          }
-          if (state.isCartDrawerOpen) {
-            setIsCartDrawerOpen(false);
-            return;
-          }
-          if (state.isSettingsOpen) {
-            setIsSettingsOpen(false);
-            return;
-          }
-          if (state.isAuthModalOpen) {
-            setIsAuthModalOpen(false);
-            return;
-          }
-          if (state.isAdminModalOpen) {
-            setIsAdminModalOpen(false);
-            return;
-          }
-
-          if (canGoBack && window.location.hash && window.location.hash !== '#/') {
-            window.history.back();
-            return;
-          }
-
-          if (state.route !== 'home') {
-            navigate('home', { scrollToTop: true });
-            return;
-          }
-
-          const now = Date.now();
-          if (now - lastBackPressMsRef.current < 2000) {
-            void CapApp.exitApp();
-          } else {
-            lastBackPressMsRef.current = now;
-            showToast('Press back again to exit Arefin Mart');
-          }
-        });
-        removeBackListener = () => handle.remove();
-      })
-      .catch(() => {
-        // Non-blocking outside Capacitor native shell
-      });
-
-    return () => {
-      cancelled = true;
-      if (removeBackListener) {
-        void removeBackListener();
-      }
-    };
-  }, []);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {

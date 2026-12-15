@@ -1,5 +1,4 @@
 import { useEffect, useState } from 'react';
-import { isCapacitorNative } from '../utils/capacitorBridge';
 
 export function useOnlineStatus(): boolean {
   const [isOnline, setIsOnline] = useState<boolean>(
@@ -13,36 +12,9 @@ export function useOnlineStatus(): boolean {
     window.addEventListener('online', handleOnline);
     window.addEventListener('offline', handleOffline);
 
-    let removeNetworkListener: (() => Promise<void>) | undefined;
-    let cancelled = false;
-
-    if (isCapacitorNative()) {
-      void import('@capacitor/network')
-        .then(async ({ Network }) => {
-          if (cancelled) return;
-          const initial = await Network.getStatus();
-          if (!cancelled) {
-            setIsOnline(initial.connected);
-          }
-          const handle = await Network.addListener('networkStatusChange', (status) => {
-            if (!cancelled) {
-              setIsOnline(status.connected);
-            }
-          });
-          removeNetworkListener = () => handle.remove();
-        })
-        .catch(() => {
-          // Fallback cleanly to window online/offline events
-        });
-    }
-
     return () => {
-      cancelled = true;
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('offline', handleOffline);
-      if (removeNetworkListener) {
-        void removeNetworkListener();
-      }
     };
   }, []);
 
