@@ -3,18 +3,15 @@ import {
   AlertTriangle,
   ArrowRight,
   Check,
-  CheckCircle2,
   Clock,
   Eye,
   EyeOff,
-  KeyRound,
   Lock,
   LogOut,
   Mail,
   Minus,
   Pencil,
   Plus,
-  RefreshCw,
   ShieldCheck,
   ShoppingBag,
   Trash2,
@@ -26,6 +23,7 @@ import { getColorAvailableCount, isOtherProduct } from '../data/products';
 import { AccentThemeColor, StudentClassLevel } from '../types';
 import { CartItemVariantEditor } from './CartItemVariantEditor';
 import { SafeImage } from './SafeImage';
+import { PWAInstallButton } from './PWAControls';
 import { formatCountdownMmSs } from '../utils/authActionLinks';
 
 export const CartDrawer: React.FC = () => {
@@ -427,12 +425,27 @@ const THEME_COLOR_OPTIONS: {
 ];
 
 export const SettingsPanel: React.FC = () => {
-  const { isSettingsOpen, setIsSettingsOpen, preferences, updatePreferences } = useStore();
+  const {
+    isSettingsOpen,
+    setIsSettingsOpen,
+    preferences,
+    updatePreferences,
+    isAdmin,
+    adminEmail,
+    demoUser,
+    setIsAdminModalOpen,
+    logoutAdmin,
+  } = useStore();
 
   if (!isSettingsOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end sm:items-start justify-center sm:justify-end p-0 sm:p-6 sm:pt-20" role="dialog" aria-modal="true" aria-label="Display Settings">
+    <div
+      className="fixed inset-0 z-50 flex items-end sm:items-start justify-center sm:justify-end p-0 sm:p-6 sm:pt-20"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Display & Store Settings"
+    >
       <div
         className="animate-backdrop-in fixed inset-0 bg-black/50 backdrop-blur-[2px]"
         onClick={() => setIsSettingsOpen(false)}
@@ -441,7 +454,7 @@ export const SettingsPanel: React.FC = () => {
       <div className="animate-modal-in relative z-10 w-full sm:max-w-sm rounded-t-2xl sm:rounded-2xl border border-accent/45 bg-white dark:bg-[var(--bg-input)] p-4 sm:p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] shadow-2xl space-y-5 max-h-[88dvh] overflow-y-auto">
         <div className="flex items-center justify-between pb-3 border-b border-[var(--border-subtle)]">
           <h2 className="font-display text-base font-bold text-[var(--text-main)]">
-            Display &amp; Accessibility Settings
+            Display &amp; Store Settings
           </h2>
           <button
             type="button"
@@ -560,6 +573,79 @@ export const SettingsPanel: React.FC = () => {
             />
           </button>
         </div>
+
+        {/* Store Admin Panel Access */}
+        <div className="pt-4 border-t border-[var(--border-subtle)] space-y-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <ShieldCheck className="w-4 h-4 text-accent dark:text-accent-bright shrink-0" />
+              <p className="text-xs font-bold text-[var(--text-main)]">Admin Panel</p>
+            </div>
+            <span
+              className={`px-2 py-0.5 rounded-md text-[10px] font-semibold border ${
+                isAdmin
+                  ? 'border-emerald-500/45 bg-emerald-500/15 text-emerald-500'
+                  : 'border-[var(--border-subtle)] bg-[var(--bg-card)] text-[var(--text-muted)]'
+              }`}
+            >
+              {isAdmin ? 'Signed In' : 'Locked'}
+            </span>
+          </div>
+
+          {isAdmin ? (
+            <div className="p-3 rounded-xl border border-emerald-500/35 bg-emerald-500/5 space-y-2.5">
+              <div className="space-y-0.5">
+                <p className="text-xs font-semibold text-[var(--text-main)] truncate">
+                  {adminEmail || demoUser?.email || 'Store Admin'}
+                </p>
+                <p className="text-[11px] text-[var(--text-secondary)]">
+                  Live cloud sync active for products &amp; orders.
+                </p>
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsSettingsOpen(false);
+                    setIsAdminModalOpen(true);
+                  }}
+                  className="min-h-[40px] py-2 px-3 rounded-xl text-xs font-semibold text-[var(--accent-cta-text)] cta-glow-red inline-flex items-center justify-center gap-1.5"
+                >
+                  <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+                  <span>Open Panel</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void logoutAdmin()}
+                  className="min-h-[40px] py-2 px-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-card)] text-xs font-semibold text-[var(--text-secondary)] hover:text-rose-500 hover:border-rose-500/45 inline-flex items-center justify-center gap-1.5 transition-colors"
+                >
+                  <LogOut className="w-3.5 h-3.5 shrink-0" />
+                  <span>Sign Out</span>
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div className="p-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-card)] space-y-2.5">
+              <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
+                Sign in with your authorized store admin Google account to manage products, orders, and chat channels.
+              </p>
+              <button
+                type="button"
+                onClick={() => {
+                  setIsSettingsOpen(false);
+                  setIsAdminModalOpen(true);
+                }}
+                className="w-full min-h-[40px] py-2 px-3 rounded-xl border border-accent/55 bg-accent/10 hover:bg-accent/20 text-xs font-semibold text-accent dark:text-accent-bright inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+              >
+                <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+                <span>Admin Sign In</span>
+              </button>
+            </div>
+          )}
+        </div>
+
+        {/* PWA App Install Option (automatically hidden when already installed or inside Android APK) */}
+        <PWAInstallButton />
       </div>
     </div>
   );
@@ -603,22 +689,11 @@ export const AuthModal: React.FC = () => {
     isGoogleAuthUser,
     addPasswordToGoogleAccount,
     logoutDemoUser,
-    isAdmin,
-    claimAdminAccessWithCode,
-    pendingGoogleAdminPrompt,
-    completeGoogleAdminPrompt,
-    setIsAdminModalOpen,
-    isEmailOtpVerified,
-    pendingEmailVerification,
-    emailVerificationCooldownUntilMs,
     passwordResetCooldownUntilMs,
     passwordResetExpiresAtMs,
     authModalRequestedMode,
     clearAuthModalRequestedMode,
-    resendFirebaseVerificationEmail,
-    refreshFirebaseEmailVerification,
     sendPasswordReset,
-    cancelEmailVerification,
     wishlist,
     orders,
     navigate,
@@ -647,21 +722,8 @@ export const AuthModal: React.FC = () => {
   const [studentClass, setStudentClass] = useState<StudentClassLevel>('5');
   const [registerPassword, setRegisterPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
-  const [isAdminSignupChecked, setIsAdminSignupChecked] = useState(false);
-  const [adminCode, setAdminCode] = useState('');
   const [showRegisterPassword, setShowRegisterPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
-
-  // Post-Google Create Account "You Are Admin?" step state
-  const [googleAdminStep, setGoogleAdminStep] = useState<'ask' | 'code'>('ask');
-  const [postGoogleAdminCode, setPostGoogleAdminCode] = useState('');
-  const [postGoogleAdminError, setPostGoogleAdminError] = useState('');
-  const [postGoogleAdminLoading, setPostGoogleAdminLoading] = useState(false);
-
-  // Firebase Email Verification state
-  const [sendingCode, setSendingCode] = useState(false);
-  const [cooldownSecondsLeft, setCooldownSecondsLeft] = useState(0);
-  const [emailSendNotice, setEmailSendNotice] = useState<string | null>(null);
 
   const [usernameExistsNotice, setUsernameExistsNotice] = useState<string | null>(null);
   const [accountConflict, setAccountConflict] = useState<'username' | 'email' | 'both' | null>(null);
@@ -671,35 +733,18 @@ export const AuthModal: React.FC = () => {
   const [googleError, setGoogleError] = useState('');
 
   // Customer Account category tabs & profile editing state
-  const [accountTab, setAccountTab] = useState<'info' | 'edit' | 'admin'>('info');
+  const [accountTab, setAccountTab] = useState<'info' | 'edit'>('info');
   const [editFirstName, setEditFirstName] = useState('');
   const [editLastName, setEditLastName] = useState('');
   const [editStudentClass, setEditStudentClass] = useState<StudentClassLevel>('5');
   const [savingProfile, setSavingProfile] = useState(false);
   const [profileEditError, setProfileEditError] = useState('');
-  const [claimAdminCodeInput, setClaimAdminCodeInput] = useState('');
-  const [claimingAdmin, setClaimingAdmin] = useState(false);
-  const [claimAdminError, setClaimAdminError] = useState('');
   const [showAddPasswordForm, setShowAddPasswordForm] = useState(false);
   const [googleNewPassword, setGoogleNewPassword] = useState('');
   const [googleConfirmPassword, setGoogleConfirmPassword] = useState('');
   const [showGoogleNewPassword, setShowGoogleNewPassword] = useState(false);
   const [savingGooglePassword, setSavingGooglePassword] = useState(false);
   const [addPasswordError, setAddPasswordError] = useState('');
-
-  useEffect(() => {
-    const syncRemaining = () => {
-      const remaining = Math.max(
-        0,
-        Math.ceil((emailVerificationCooldownUntilMs - Date.now()) / 1000)
-      );
-      setCooldownSecondsLeft(remaining);
-    };
-    syncRemaining();
-    if (emailVerificationCooldownUntilMs <= Date.now()) return;
-    const timer = window.setInterval(syncRemaining, 500);
-    return () => window.clearInterval(timer);
-  }, [emailVerificationCooldownUntilMs]);
 
   useEffect(() => {
     const syncResetRemaining = () => {
@@ -741,28 +786,13 @@ export const AuthModal: React.FC = () => {
   if (!isAuthModalOpen) return null;
 
   const handleCloseModal = () => {
-    if (pendingEmailVerification) {
-      setEmailSendNotice(null);
-      void cancelEmailVerification();
-      return;
-    }
-    if (pendingGoogleAdminPrompt) {
-      setGoogleAdminStep('ask');
-      setPostGoogleAdminCode('');
-      setPostGoogleAdminError('');
-      completeGoogleAdminPrompt('customer');
-      return;
-    }
     setAccountTab('info');
     setProfileEditError('');
-    setClaimAdminCodeInput('');
-    setClaimAdminError('');
     setShowAddPasswordForm(false);
     setGoogleNewPassword('');
     setGoogleConfirmPassword('');
     setShowGoogleNewPassword(false);
     setAddPasswordError('');
-    setEmailSendNotice(null);
     setResetSuccessNotice(null);
     if (mode === 'forgot-password') setMode('login');
     setError('');
@@ -795,7 +825,6 @@ export const AuthModal: React.FC = () => {
     e.preventDefault();
     if (loading || googleLoading) return;
     setError('');
-    setEmailSendNotice(null);
     setAccountConflict(null);
     setLoading(true);
     try {
@@ -804,15 +833,6 @@ export const AuthModal: React.FC = () => {
         setError(res.error || 'Could not sign in right now.');
       } else {
         setLoginPassword('');
-        if (res.requiresEmailCode) {
-          if (res.emailSent) {
-            setEmailSendNotice(
-              'A Firebase verification link has been sent to your email. Click it to unlock Arefin Mart.'
-            );
-          } else if (res.error) {
-            setError(res.error);
-          }
-        }
       }
     } finally {
       setLoading(false);
@@ -843,17 +863,10 @@ export const AuthModal: React.FC = () => {
     e.preventDefault();
     if (loading || googleLoading) return;
     setError('');
-    setEmailSendNotice(null);
     setAccountConflict(null);
 
     if (registerPassword !== confirmPassword) {
       setError('Passwords do not match. Please re-enter the same password.');
-      return;
-    }
-
-    const cleanAdminCode = isAdminSignupChecked ? adminCode.trim() : '';
-    if (cleanAdminCode.length > 0 && !/^\d{6}$/.test(cleanAdminCode)) {
-      setError('Admin access code must be 6 digits (or uncheck You Are Admin?).');
       return;
     }
 
@@ -867,7 +880,6 @@ export const AuthModal: React.FC = () => {
         phone,
         studentClass,
         password: registerPassword,
-        adminCode: cleanAdminCode || undefined,
       });
       if (!res.ok) {
         setError(res.error || 'Could not create your account right now.');
@@ -881,16 +893,7 @@ export const AuthModal: React.FC = () => {
       } else {
         setRegisterPassword('');
         setConfirmPassword('');
-        setIsAdminSignupChecked(false);
-        setAdminCode('');
         setUsernameExistsNotice(null);
-        if (res.emailSent) {
-          setEmailSendNotice(
-            'Account created! Check your inbox and click the Firebase verification link to unlock the website.'
-          );
-        } else if (res.error) {
-          setError(res.error);
-        }
       }
     } finally {
       setLoading(false);
@@ -901,17 +904,11 @@ export const AuthModal: React.FC = () => {
     if (loading || googleLoading) return;
     setError('');
     setGoogleError('');
-    setEmailSendNotice(null);
     setAccountConflict(null);
-    setGoogleAdminStep('ask');
-    setPostGoogleAdminCode('');
-    setPostGoogleAdminError('');
 
     setGoogleLoading(true);
     try {
-      const res = await loginCustomerWithGoogle(phone, {
-        isSignUp: mode === 'register',
-      });
+      const res = await loginCustomerWithGoogle(phone);
       if (!res.ok) {
         const msg = res.error || 'Could not sign in with Google.';
         if (mode === 'register') {
@@ -919,58 +916,9 @@ export const AuthModal: React.FC = () => {
         } else {
           setError(msg);
         }
-      } else {
-        if (mode === 'register') {
-          setIsAdminSignupChecked(false);
-          setAdminCode('');
-        }
-        if (res.requiresEmailCode) {
-          if (res.emailSent) {
-            setEmailSendNotice(
-              'A Firebase verification link has been sent to your email. Click it to unlock Arefin Mart.'
-            );
-          } else if (res.error) {
-            setError(res.error);
-          }
-        }
       }
     } finally {
       setGoogleLoading(false);
-    }
-  };
-
-  const handleSendOrResendCode = async () => {
-    if (sendingCode || cooldownSecondsLeft > 0) return;
-    setError('');
-    setEmailSendNotice(null);
-    setSendingCode(true);
-    try {
-      const res = await resendFirebaseVerificationEmail();
-      if (!res.ok) {
-        setError(res.error || 'Could not send verification email right now.');
-      } else {
-        setEmailSendNotice(
-          'Firebase verification link sent! Open your inbox (or Spam folder) and click the link.'
-        );
-      }
-    } finally {
-      setSendingCode(false);
-    }
-  };
-
-  const handleCheckEmailVerified = async () => {
-    if (loading) return;
-    setError('');
-    setLoading(true);
-    try {
-      const res = await refreshFirebaseEmailVerification();
-      if (!res.ok) {
-        setError(res.error || 'Email is not verified yet.');
-      } else {
-        setEmailSendNotice(null);
-      }
-    } finally {
-      setLoading(false);
     }
   };
 
@@ -1035,22 +983,10 @@ export const AuthModal: React.FC = () => {
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2.5">
             <div className="w-9 h-9 rounded-full bg-accent/15 border border-accent/40 flex items-center justify-center text-accent-bright">
-              {pendingEmailVerification ? (
-                <Mail className="w-4 h-4" />
-              ) : pendingGoogleAdminPrompt ? (
-                <ShieldCheck className="w-4 h-4" />
-              ) : (
-                <User className="w-4 h-4" />
-              )}
+              <User className="w-4 h-4" />
             </div>
             <h2 className="font-display text-lg font-bold text-[var(--text-main)]">
-              {pendingEmailVerification
-                ? 'Verify Your Email'
-                : pendingGoogleAdminPrompt
-                ? googleAdminStep === 'ask'
-                  ? 'You Are Admin?'
-                  : 'Enter Admin Access Code'
-                : isCustomerSignedIn && demoUser
+              {isCustomerSignedIn && demoUser
                 ? 'Customer Account'
                 : mode === 'forgot-password'
                 ? 'Reset Password'
@@ -1069,248 +1005,11 @@ export const AuthModal: React.FC = () => {
           </button>
         </div>
 
-        {pendingEmailVerification ? (
+        {isCustomerSignedIn && demoUser ? (
           <div className="space-y-4">
-            <div className="p-3.5 rounded-xl border border-accent/35 bg-accent/5 space-y-1.5">
-              <p className="text-xs font-semibold text-[var(--text-main)] flex items-center gap-1.5">
-                <Mail className="w-3.5 h-3.5 text-accent shrink-0" />
-                <span>Verification link sent to: {pendingEmailVerification.email}</span>
-              </p>
-              <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
-                Click the Firebase verification link in your inbox (or Spam folder), then click
-                I&apos;ve Verified My Email below.
-              </p>
-            </div>
-
-            {emailSendNotice && (
-              <p className="text-xs font-medium text-emerald-500 bg-emerald-500/10 border border-emerald-500/35 rounded-xl px-3 py-2">
-                {emailSendNotice}
-              </p>
-            )}
-
-            {error && (
-              <p className="text-xs font-medium text-rose-500 bg-rose-500/10 border border-rose-500/35 rounded-xl px-3 py-2">
-                {error}
-              </p>
-            )}
-
-            <button
-              type="button"
-              onClick={() => void handleCheckEmailVerified()}
-              disabled={loading}
-              className="w-full min-h-[44px] py-2.5 px-4 rounded-xl text-sm font-semibold text-[var(--accent-cta-text)] cta-glow-red disabled:opacity-60"
-            >
-              {loading ? 'Checking...' : "I've Verified My Email"}
-            </button>
-
-            <div className="grid grid-cols-2 gap-2">
-              <button
-                type="button"
-                onClick={() => void handleSendOrResendCode()}
-                disabled={sendingCode || cooldownSecondsLeft > 0}
-                className="min-h-[40px] py-2 px-3 rounded-xl border border-accent/45 bg-accent/10 text-xs font-semibold text-accent dark:text-accent-bright hover:bg-accent/20 inline-flex items-center justify-center gap-1.5 disabled:opacity-55 disabled:cursor-not-allowed"
-              >
-                <RefreshCw className={`w-3.5 h-3.5 ${sendingCode ? 'animate-spin' : ''}`} />
-                <span>
-                  {sendingCode
-                    ? 'Sending...'
-                    : cooldownSecondsLeft > 0
-                    ? `Resend (${cooldownSecondsLeft}s)`
-                    : 'Resend Email'}
-                </span>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setEmailSendNotice(null);
-                  void cancelEmailVerification();
-                }}
-                className="min-h-[40px] py-2 px-3 rounded-xl border text-xs font-semibold transition-colors border-rose-500/40 bg-rose-500/10 text-rose-500 hover:bg-rose-500/15"
-              >
-                Cancel Account
-              </button>
-            </div>
-          </div>
-        ) : pendingGoogleAdminPrompt ? (
-          <div className="space-y-4">
-            {demoUser && (
-              <div className="p-3.5 rounded-xl border border-emerald-500/35 bg-emerald-500/10 flex items-center gap-2.5">
-                <CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0" />
-                <div className="min-w-0">
-                  <p className="text-xs font-semibold text-[var(--text-main)] truncate">
-                    Signed in as {demoUser.name}
-                  </p>
-                  <p className="text-[11px] text-[var(--text-secondary)] truncate">
-                    {demoUser.email}
-                  </p>
-                </div>
-              </div>
-            )}
-
-            {googleAdminStep === 'ask' ? (
-              <div className="p-4 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-card)] space-y-3.5">
-                <div className="space-y-1">
-                  <p className="text-sm font-bold text-[var(--text-main)]">You Are Admin?</p>
-                  <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
-                    Choose <strong className="text-[var(--text-main)]">Yes</strong> if you have the
-                    6-digit Admin Access Code, or choose{' '}
-                    <strong className="text-[var(--text-main)]">No</strong> to skip and create a
-                    Customer Account.
-                  </p>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setGoogleAdminStep('code');
-                      setPostGoogleAdminError('');
-                    }}
-                    className="min-h-[42px] py-2.5 px-3 rounded-xl text-xs font-semibold cta-glow-red inline-flex items-center justify-center gap-1.5"
-                  >
-                    <ShieldCheck className="w-4 h-4 shrink-0" />
-                    <span>Yes, I am Admin</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setGoogleAdminStep('ask');
-                      setPostGoogleAdminCode('');
-                      setPostGoogleAdminError('');
-                      completeGoogleAdminPrompt('customer');
-                    }}
-                    className="min-h-[42px] py-2.5 px-3 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-input)] hover:border-accent text-xs font-semibold text-[var(--text-main)] inline-flex items-center justify-center gap-1.5 transition-colors"
-                  >
-                    <User className="w-4 h-4 shrink-0" />
-                    <span>No (Skip — Customer)</span>
-                  </button>
-                </div>
-              </div>
-            ) : (
-              <form
-                onSubmit={async (e) => {
-                  e.preventDefault();
-                  if (postGoogleAdminLoading) return;
-                  const cleanCode = postGoogleAdminCode.trim();
-                  if (cleanCode.length === 0) {
-                    setPostGoogleAdminError(
-                      'No code entered. Click "Skip & Give Customer Account" below, or enter the 6-digit code.'
-                    );
-                    return;
-                  }
-                  setPostGoogleAdminError('');
-                  setPostGoogleAdminLoading(true);
-                  try {
-                    const res = await claimAdminAccessWithCode(cleanCode);
-                    if (!res.ok) {
-                      setPostGoogleAdminError(res.error || 'Invalid 6-digit admin access code.');
-                    } else {
-                      setGoogleAdminStep('ask');
-                      setPostGoogleAdminCode('');
-                      setPostGoogleAdminError('');
-                      completeGoogleAdminPrompt('admin');
-                    }
-                  } finally {
-                    setPostGoogleAdminLoading(false);
-                  }
-                }}
-                className="p-4 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-card)] space-y-3"
-                noValidate
-              >
-                <div className="space-y-1">
-                  <p className="text-xs font-bold text-[var(--text-main)]">
-                    Enter Admin Access Code
-                  </p>
-                  <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
-                    Enter your 6-digit code to activate an Admin Account, or skip to continue with a
-                    Customer Account.
-                  </p>
-                </div>
-
-                <div>
-                  <label
-                    htmlFor="post-google-admin-code"
-                    className="block text-[11px] font-semibold text-[var(--text-secondary)] mb-1"
-                  >
-                    6-Digit Admin Access Code
-                  </label>
-                  <input
-                    id="post-google-admin-code"
-                    type="text"
-                    inputMode="numeric"
-                    autoComplete="one-time-code"
-                    maxLength={6}
-                    autoFocus
-                    value={postGoogleAdminCode}
-                    onChange={(e) => {
-                      setPostGoogleAdminCode(e.target.value.replace(/\D/g, '').slice(0, 6));
-                      if (postGoogleAdminError) setPostGoogleAdminError('');
-                    }}
-                    placeholder="Enter 6-digit code"
-                    className="w-full min-h-[42px] px-3.5 py-2 rounded-xl bg-[var(--bg-input)] border border-[var(--border-subtle)] text-center text-base font-mono-num tracking-[0.3em] text-[var(--text-main)] focus:outline-none focus:border-accent"
-                  />
-                </div>
-
-                {postGoogleAdminError && (
-                  <p className="text-xs font-medium text-rose-500 bg-rose-500/10 border border-rose-500/35 rounded-xl px-3 py-2">
-                    {postGoogleAdminError}
-                  </p>
-                )}
-
-                <div className="space-y-2 pt-0.5">
-                  {postGoogleAdminCode.trim().length > 0 ? (
-                    <button
-                      type="submit"
-                      disabled={postGoogleAdminLoading}
-                      className="w-full min-h-[42px] py-2.5 px-4 rounded-xl text-xs font-semibold cta-glow-red inline-flex items-center justify-center gap-1.5 disabled:opacity-60"
-                    >
-                      <ShieldCheck className="w-4 h-4" />
-                      <span>
-                        {postGoogleAdminLoading
-                          ? 'Verifying...'
-                          : 'Verify & Activate Admin Account'}
-                      </span>
-                    </button>
-                  ) : null}
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setGoogleAdminStep('ask');
-                      setPostGoogleAdminCode('');
-                      setPostGoogleAdminError('');
-                      completeGoogleAdminPrompt('customer');
-                    }}
-                    className={`w-full min-h-[42px] py-2.5 px-4 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors ${
-                      postGoogleAdminCode.trim().length === 0
-                        ? 'cta-glow-red'
-                        : 'border border-[var(--border-strong)] bg-[var(--bg-input)] text-[var(--text-main)] hover:border-accent'
-                    }`}
-                  >
-                    <ArrowRight className="w-3.5 h-3.5" />
-                    <span>Skip &amp; Give Customer Account</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setGoogleAdminStep('ask');
-                      setPostGoogleAdminCode('');
-                      setPostGoogleAdminError('');
-                    }}
-                    className="w-full text-center text-[11px] font-medium text-[var(--text-muted)] hover:text-[var(--text-main)] pt-1"
-                  >
-                    ← Back
-                  </button>
-                </div>
-              </form>
-            )}
-          </div>
-        ) : isCustomerSignedIn && demoUser ? (
-          <div className="space-y-4">
-            {/* Customer Account Category Tabs: Your Info | Edit | Admin Access */}
+            {/* Customer Account Category Tabs: Your Info | Edit */}
             <div
-              className="grid grid-cols-3 p-1 rounded-xl bg-[var(--bg-card)] border border-[var(--border-subtle)] gap-1"
+              className="grid grid-cols-2 p-1 rounded-xl bg-[var(--bg-card)] border border-[var(--border-subtle)] gap-1"
               role="tablist"
               aria-label="Customer account sections"
             >
@@ -1322,7 +1021,6 @@ export const AuthModal: React.FC = () => {
                   setAccountTab('info');
                   setError('');
                   setProfileEditError('');
-                  setClaimAdminError('');
                 }}
                 className={`py-2 px-2 rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors ${
                   accountTab === 'info'
@@ -1344,7 +1042,6 @@ export const AuthModal: React.FC = () => {
                   setEditLastName(demoUser.lastName || parts.slice(1).join(' ') || '');
                   setEditStudentClass(demoUser.studentClass || '5');
                   setProfileEditError('');
-                  setClaimAdminError('');
                   setError('');
                   setAccountTab('edit');
                 }}
@@ -1357,62 +1054,17 @@ export const AuthModal: React.FC = () => {
                 <Pencil className="w-3.5 h-3.5 shrink-0" />
                 <span>Edit</span>
               </button>
-
-              <button
-                type="button"
-                role="tab"
-                aria-selected={accountTab === 'admin'}
-                onClick={() => {
-                  setAccountTab('admin');
-                  setError('');
-                  setProfileEditError('');
-                  setClaimAdminError('');
-                }}
-                className={`py-2 px-2 rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors ${
-                  accountTab === 'admin'
-                    ? 'bg-accent text-[var(--accent-cta-text)]'
-                    : 'text-[var(--text-secondary)] hover:text-[var(--text-main)]'
-                }`}
-              >
-                <KeyRound className="w-3.5 h-3.5 shrink-0" />
-                <span>Admin Access</span>
-              </button>
             </div>
 
             {accountTab === 'info' && (
               <div className="p-4 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-card)] space-y-2.5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <p className="text-sm font-semibold text-[var(--text-main)]">{demoUser.name}</p>
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    {isAdmin && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setIsAuthModalOpen(false);
-                          setIsAdminModalOpen(true);
-                        }}
-                        className="px-2 py-0.5 rounded-md border border-accent/55 bg-accent/15 text-[11px] font-semibold text-accent dark:text-accent-bright inline-flex items-center gap-1 hover:bg-accent/25 transition-colors"
-                      >
-                        <ShieldCheck className="w-3 h-3" />
-                        <span>Admin Access</span>
-                      </button>
-                    )}
-                    {demoUser.studentClass && (
-                      <span className="px-2 py-0.5 rounded-md border border-accent/40 bg-accent/10 text-[11px] font-semibold text-accent dark:text-accent-bright">
-                        Class {demoUser.studentClass}
-                      </span>
-                    )}
-                    <span
-                      className={`px-2 py-0.5 rounded-md border text-[11px] font-semibold inline-flex items-center gap-1 ${
-                        isEmailOtpVerified
-                          ? 'border-emerald-500/45 bg-emerald-500/15 text-emerald-500'
-                          : 'border-amber-500/45 bg-amber-500/15 text-amber-500'
-                      }`}
-                    >
-                      <CheckCircle2 className="w-3 h-3" />
-                      <span>{isEmailOtpVerified ? 'Email Verified' : 'Pending Verification'}</span>
+                  {demoUser.studentClass && (
+                    <span className="px-2 py-0.5 rounded-md border border-accent/40 bg-accent/10 text-[11px] font-semibold text-accent dark:text-accent-bright">
+                      Class {demoUser.studentClass}
                     </span>
-                  </div>
+                  )}
                 </div>
                 {demoUser.username && (
                   <p className="text-xs font-mono-num text-accent dark:text-accent-bright">
@@ -1773,110 +1425,6 @@ export const AuthModal: React.FC = () => {
                       </button>
                     </form>
                   </div>
-                )}
-              </div>
-            )}
-
-            {accountTab === 'admin' && (
-              <div className="p-4 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-card)] space-y-3">
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <KeyRound className="w-4 h-4 text-accent dark:text-accent-bright" />
-                    <span className="text-xs font-bold text-[var(--text-main)]">
-                      Admin Access
-                    </span>
-                  </div>
-                  <span
-                    className={`px-2 py-0.5 rounded-md text-[10px] font-semibold border ${
-                      isAdmin
-                        ? 'border-emerald-500/45 bg-emerald-500/15 text-emerald-500'
-                        : 'border-[var(--border-subtle)] bg-[var(--bg-secondary)] text-[var(--text-muted)]'
-                    }`}
-                  >
-                    {isAdmin ? 'Unlocked' : 'Locked'}
-                  </span>
-                </div>
-
-                {isAdmin ? (
-                  <div className="space-y-3">
-                    <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
-                      Admin Access is active on your account. The Admin logo is now visible in the
-                      store header, and you can manage products, orders, and stock.
-                    </p>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setIsAuthModalOpen(false);
-                        setIsAdminModalOpen(true);
-                      }}
-                      className="w-full min-h-[40px] py-2 px-3 rounded-xl text-xs font-semibold cta-glow-red inline-flex items-center justify-center gap-1.5"
-                    >
-                      <ShieldCheck className="w-3.5 h-3.5" />
-                      <span>Open Admin Control Panel</span>
-                    </button>
-                  </div>
-                ) : (
-                  <form
-                    onSubmit={async (e) => {
-                      e.preventDefault();
-                      if (claimingAdmin) return;
-                      setClaimAdminError('');
-                      setClaimingAdmin(true);
-                      try {
-                        const res = await claimAdminAccessWithCode(claimAdminCodeInput);
-                        if (!res.ok) {
-                          setClaimAdminError(res.error || 'Could not verify admin access code.');
-                        } else {
-                          setClaimAdminCodeInput('');
-                        }
-                      } finally {
-                        setClaimingAdmin(false);
-                      }
-                    }}
-                    className="space-y-3"
-                    noValidate
-                  >
-                    <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
-                      Enter the 6-digit Admin Access Code to unlock Admin Access on this account.
-                    </p>
-                    <div>
-                      <label
-                        htmlFor="auth-account-admin-code"
-                        className="block text-[11px] font-semibold text-[var(--text-secondary)] mb-1"
-                      >
-                        6-Digit Admin Access Code
-                      </label>
-                      <input
-                        id="auth-account-admin-code"
-                        type="text"
-                        inputMode="numeric"
-                        autoComplete="one-time-code"
-                        maxLength={6}
-                        value={claimAdminCodeInput}
-                        onChange={(e) => {
-                          setClaimAdminCodeInput(e.target.value.replace(/\D/g, '').slice(0, 6));
-                          if (claimAdminError) setClaimAdminError('');
-                        }}
-                        placeholder="Enter 6-digit code"
-                        className="w-full min-h-[40px] px-3 py-1.5 rounded-xl bg-[var(--bg-input)] border border-[var(--border-subtle)] text-center text-sm font-mono-num tracking-[0.25em] text-[var(--text-main)] focus:outline-none focus:border-accent"
-                      />
-                    </div>
-
-                    {claimAdminError && (
-                      <p className="text-xs font-medium text-rose-500 bg-rose-500/10 border border-rose-500/35 rounded-xl px-3 py-1.5">
-                        {claimAdminError}
-                      </p>
-                    )}
-
-                    <button
-                      type="submit"
-                      disabled={claimingAdmin || claimAdminCodeInput.length !== 6}
-                      className="w-full min-h-[40px] py-2 px-3 rounded-xl text-xs font-semibold cta-glow-red inline-flex items-center justify-center gap-1.5 disabled:opacity-60"
-                    >
-                      <ShieldCheck className="w-3.5 h-3.5" />
-                      <span>{claimingAdmin ? 'Verifying...' : 'Unlock Admin Access'}</span>
-                    </button>
-                  </form>
                 )}
               </div>
             )}
@@ -2372,83 +1920,6 @@ export const AuthModal: React.FC = () => {
                         </p>
                       )}
                     </div>
-                  </div>
-
-                  <div className="space-y-2.5">
-                    <label
-                      htmlFor="auth-reg-is-admin"
-                      className={`liquid-glass-toggle-card flex items-center justify-between gap-3 px-3.5 py-2.5 cursor-pointer select-none ${
-                        isAdminSignupChecked ? 'liquid-glass-toggle-card-active' : ''
-                      }`}
-                    >
-                      <div className="flex items-center gap-2.5">
-                        <input
-                          id="auth-reg-is-admin"
-                          type="checkbox"
-                          checked={isAdminSignupChecked}
-                          onChange={(e) => {
-                            const nextChecked = e.target.checked;
-                            setIsAdminSignupChecked(nextChecked);
-                            if (!nextChecked) {
-                              setAdminCode('');
-                              if (error) setError('');
-                            }
-                          }}
-                          className="sr-only"
-                        />
-                        <span
-                          aria-hidden="true"
-                          className={`w-5 h-5 rounded-md border flex items-center justify-center transition-all ${
-                            isAdminSignupChecked
-                              ? 'border-accent bg-accent text-[var(--accent-cta-text)] shadow-[0_0_12px_rgba(var(--accent-rgb),0.45)]'
-                              : 'border-black/25 dark:border-white/30 bg-white/55 dark:bg-white/10 text-transparent'
-                          }`}
-                        >
-                          <Check className="w-3.5 h-3.5 stroke-[3]" />
-                        </span>
-                        <span className="text-xs font-semibold text-[var(--text-main)]">
-                          You Are Admin?
-                        </span>
-                      </div>
-                      <ShieldCheck
-                        className={`w-4 h-4 transition-colors ${
-                          isAdminSignupChecked
-                            ? 'text-accent dark:text-accent-bright'
-                            : 'text-[var(--text-muted)]'
-                        }`}
-                      />
-                    </label>
-
-                    {isAdminSignupChecked && (
-                      <div className="animate-modal-in pt-0.5">
-                        <div className="flex items-center justify-between gap-2 mb-1">
-                          <label
-                            htmlFor="auth-reg-admin-code"
-                            className="block text-xs font-medium text-[var(--text-secondary)]"
-                          >
-                            Admin Access Code{' '}
-                            <span className="text-[var(--text-muted)]">(Optional)</span>
-                          </label>
-                          <span className="text-[11px] font-mono-num text-[var(--text-muted)]">
-                            6 digits
-                          </span>
-                        </div>
-                        <input
-                          id="auth-reg-admin-code"
-                          type="text"
-                          inputMode="numeric"
-                          autoComplete="off"
-                          maxLength={6}
-                          value={adminCode}
-                          onChange={(e) => {
-                            setAdminCode(e.target.value.replace(/\D/g, '').slice(0, 6));
-                            if (error) setError('');
-                          }}
-                          placeholder="Code"
-                          className="w-full min-h-[40px] px-3.5 py-2 rounded-xl bg-[var(--bg-input)] border border-[var(--border-subtle)] text-sm font-mono-num tracking-[0.2em] text-[var(--text-main)] focus:outline-none focus:border-accent"
-                        />
-                      </div>
-                    )}
                   </div>
 
                   {activeConflictBanner ? (

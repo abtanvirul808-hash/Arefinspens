@@ -1,0 +1,365 @@
+{
+  "_CartItemVariantEditor-KXxRbnxE.js": {
+    "file": "assets/CartItemVariantEditor-KXxRbnxE.js",
+    "name": "CartItemVariantEditor",
+    "imports": [
+      "_rolldown-runtime-WkwZ5CU-.js",
+      "_vendor-react-Bzkohmba.js",
+      "_vendor-icons-a9WjdTgN.js",
+      "index.html"
+    ]
+  },
+  "_SafeImage-ELx0vaQA.js": {
+    "file": "assets/SafeImage-ELx0vaQA.js",
+    "name": "SafeImage",
+    "imports": [
+      "_rolldown-runtime-WkwZ5CU-.js",
+      "_vendor-react-Bzkohmba.js",
+      "_vendor-icons-a9WjdTgN.js"
+    ]
+  },
+  "_fuzzySearch-CjzZdyHy.js": {
+    "file": "assets/fuzzySearch-CjzZdyHy.js",
+    "name": "fuzzySearch",
+    "imports": [
+      "index.html"
+    ]
+  },
+  "_rolldown-runtime-WkwZ5CU-.js": {
+    "file": "assets/rolldown-runtime-WkwZ5CU-.js",
+    "name": "rolldown-runtime"
+  },
+  "_vendor-firebase-auth-CO-Wlxne.js": {
+    "file": "assets/vendor-firebase-auth-CO-Wlxne.js",
+    "name": "vendor-firebase-auth",
+    "imports": [
+      "_vendor-firebase-firestore-B5umO-jy.js"
+    ]
+  },
+  "_vendor-firebase-firestore-B5umO-jy.js": {
+    "file": "assets/vendor-firebase-firestore-B5umO-jy.js",
+    "name": "vendor-firebase-firestore"
+  },
+  "_vendor-icons-a9WjdTgN.js": {
+    "file": "assets/vendor-icons-a9WjdTgN.js",
+    "name": "vendor-icons",
+    "imports": [
+      "_rolldown-runtime-WkwZ5CU-.js",
+      "_vendor-react-Bzkohmba.js"
+    ]
+  },
+  "_vendor-react-Bzkohmba.js": {
+    "file": "assets/vendor-react-Bzkohmba.js",
+    "name": "vendor-react",
+    "imports": [
+      "_rolldown-runtime-WkwZ5CU-.js"
+    ]
+  },
+  "index.html": {
+    "file": "assets/index-B226sCWh.js",
+    "name": "index",
+    "src": "index.html",
+    "isEntry": true,
+    "imports": [
+      "_rolldown-runtime-WkwZ5CU-.js",
+      "_vendor-react-Bzkohmba.js",
+      "_vendor-firebase-auth-CO-Wlxne.js",
+      "_vendor-firebase-firestore-B5umO-jy.js",
+      "_vendor-icons-a9WjdTgN.js",
+      "_SafeImage-ELx0vaQA.js"
+    ],
+    "dynamicImports": [
+      "node_modules/@capacitor/splash-screen/dist/esm/index.js",
+      "node_modules/@capacitor/status-bar/dist/esm/index.js",
+      "node_modules/@capacitor/network/dist/esm/index.js",
+      "src/pages/CataloguePage.tsx",
+      "src/pages/ProductDetailsPage.tsx",
+      "src/pages/CartPage.tsx",
+      "src/pages/CheckoutPage.tsx",
+      "src/pages/TrackOrderPage.tsx",
+      "src/pages/SecondaryPages.tsx",
+      "src/components/SearchOverlay.tsx",
+      "src/components/StoreOverlays.tsx",
+      "src/components/AdminModal.tsx",
+      "src/components/AuthActionScreen.tsx",
+      "src/components/EmailVerificationGate.tsx",
+      "node_modules/@capacitor/app/dist/esm/index.js"
+    ],
+    "css": [
+      "assets/index-BwrYn0sf.css"
+    ],
+    "assets": [
+      "assets/gel_pen_black_studio_1794754800477-CG8w-0kG.jpg",
+      "assets/gel_pen_multicolor_set_1794754801052-D4lI6P2p.jpg",
+      "assets/ballpoint_pen_executive_1794754800485-BwtJ6nbM.jpg",
+      "assets/ballpoint_pen_everyday_pack_1794754801439-sGzMMyfj.jpg",
+      "assets/fountain_pen_obsidian_gold_1794754802402-Bu7bjadW.jpg",
+      "assets/fountain_pen_crimson_lacquer_1794754802369-kB4Nsw_H.jpg",
+      "assets/marker_pen_creative_set_1794754803708-BLg-SXQa.jpg",
+      "assets/mechanical_pencil_drafting_1794754803492-C-dlU0Ea.jpg",
+      "assets/highlighter_pastel_neon_set_1794754804794-Dd7WItyH.jpg",
+      "assets/luxury_pen_gift_box_1794754804283-DPWKSMbH.jpg",
+      "assets/about_stationery_desk_1794754803812-D-gH-hYI.jpg"
+    ]
+  },
+  "node_modules/@capacitor/app/dist/esm/index.js": {
+    "file": "assets/esm-CKvOQI_u.js",
+    "name": "esm",
+    "src": "node_modules/@capacitor/app/dist/esm/index.js",
+    "isDynamicEntry": true,
+    "imports": [
+      "index.html"
+    ],
+    "dynamicImports": [
+      "node_modules/@capacitor/app/dist/esm/web.js"
+    ]
+  },
+  "node_modules/@capacitor/app/dist/esm/web.js": {
+    "file": "assets/web-CVdQh7EW.js",
+    "name": "web",
+    "src": "node_modules/@capacitor/app/dist/esm/web.js",
+    "isDynamicEntry": true,
+    "imports": [
+      "index.html"
+    ]
+  },
+  "node_modules/@capacitor/network/dist/esm/index.js": {
+    "file": "assets/esm-DXIWXtWR.js",
+    "name": "esm",
+    "src": "node_modules/@capacitor/network/dist/esm/index.js",
+    "isDynamicEntry": true,
+    "imports": [
+      "index.html"
+    ],
+    "dynamicImports": [
+      "node_modules/@capacitor/network/dist/esm/web.js"
+    ]
+  },
+  "node_modules/@capacitor/network/dist/esm/web.js": {
+    "file": "assets/web-DvKMONG9.js",
+    "name": "web",
+    "src": "node_modules/@capacitor/network/dist/esm/web.js",
+    "isDynamicEntry": true,
+    "imports": [
+      "index.html"
+    ]
+  },
+  "node_modules/@capacitor/splash-screen/dist/esm/index.js": {
+    "file": "assets/esm-DOdo5xK2.js",
+    "name": "esm",
+    "src": "node_modules/@capacitor/splash-screen/dist/esm/index.js",
+    "isDynamicEntry": true,
+    "imports": [
+      "index.html"
+    ],
+    "dynamicImports": [
+      "node_modules/@capacitor/splash-screen/dist/esm/web.js"
+    ]
+  },
+  "node_modules/@capacitor/splash-screen/dist/esm/web.js": {
+    "file": "assets/web-Pr6Q4RaA.js",
+    "name": "web",
+    "src": "node_modules/@capacitor/splash-screen/dist/esm/web.js",
+    "isDynamicEntry": true,
+    "imports": [
+      "index.html"
+    ]
+  },
+  "node_modules/@capacitor/status-bar/dist/esm/index.js": {
+    "file": "assets/esm-Cf1sMHxE.js",
+    "name": "esm",
+    "src": "node_modules/@capacitor/status-bar/dist/esm/index.js",
+    "isDynamicEntry": true,
+    "imports": [
+      "index.html"
+    ]
+  },
+  "src/assets/images/about_stationery_desk_1794754803812.jpg": {
+    "file": "assets/about_stationery_desk_1794754803812-D-gH-hYI.jpg",
+    "src": "src/assets/images/about_stationery_desk_1794754803812.jpg"
+  },
+  "src/assets/images/ballpoint_pen_everyday_pack_1794754801439.jpg": {
+    "file": "assets/ballpoint_pen_everyday_pack_1794754801439-sGzMMyfj.jpg",
+    "src": "src/assets/images/ballpoint_pen_everyday_pack_1794754801439.jpg"
+  },
+  "src/assets/images/ballpoint_pen_executive_1794754800485.jpg": {
+    "file": "assets/ballpoint_pen_executive_1794754800485-BwtJ6nbM.jpg",
+    "src": "src/assets/images/ballpoint_pen_executive_1794754800485.jpg"
+  },
+  "src/assets/images/fountain_pen_crimson_lacquer_1794754802369.jpg": {
+    "file": "assets/fountain_pen_crimson_lacquer_1794754802369-kB4Nsw_H.jpg",
+    "src": "src/assets/images/fountain_pen_crimson_lacquer_1794754802369.jpg"
+  },
+  "src/assets/images/fountain_pen_obsidian_gold_1794754802402.jpg": {
+    "file": "assets/fountain_pen_obsidian_gold_1794754802402-Bu7bjadW.jpg",
+    "src": "src/assets/images/fountain_pen_obsidian_gold_1794754802402.jpg"
+  },
+  "src/assets/images/gel_pen_black_studio_1794754800477.jpg": {
+    "file": "assets/gel_pen_black_studio_1794754800477-CG8w-0kG.jpg",
+    "src": "src/assets/images/gel_pen_black_studio_1794754800477.jpg"
+  },
+  "src/assets/images/gel_pen_multicolor_set_1794754801052.jpg": {
+    "file": "assets/gel_pen_multicolor_set_1794754801052-D4lI6P2p.jpg",
+    "src": "src/assets/images/gel_pen_multicolor_set_1794754801052.jpg"
+  },
+  "src/assets/images/highlighter_pastel_neon_set_1794754804794.jpg": {
+    "file": "assets/highlighter_pastel_neon_set_1794754804794-Dd7WItyH.jpg",
+    "src": "src/assets/images/highlighter_pastel_neon_set_1794754804794.jpg"
+  },
+  "src/assets/images/luxury_pen_gift_box_1794754804283.jpg": {
+    "file": "assets/luxury_pen_gift_box_1794754804283-DPWKSMbH.jpg",
+    "src": "src/assets/images/luxury_pen_gift_box_1794754804283.jpg"
+  },
+  "src/assets/images/marker_pen_creative_set_1794754803708.jpg": {
+    "file": "assets/marker_pen_creative_set_1794754803708-BLg-SXQa.jpg",
+    "src": "src/assets/images/marker_pen_creative_set_1794754803708.jpg"
+  },
+  "src/assets/images/mechanical_pencil_drafting_1794754803492.jpg": {
+    "file": "assets/mechanical_pencil_drafting_1794754803492-C-dlU0Ea.jpg",
+    "src": "src/assets/images/mechanical_pencil_drafting_1794754803492.jpg"
+  },
+  "src/components/AdminModal.tsx": {
+    "file": "assets/AdminModal-Cohyc_xd.js",
+    "name": "AdminModal",
+    "src": "src/components/AdminModal.tsx",
+    "isDynamicEntry": true,
+    "imports": [
+      "_rolldown-runtime-WkwZ5CU-.js",
+      "_vendor-react-Bzkohmba.js",
+      "_vendor-icons-a9WjdTgN.js",
+      "index.html",
+      "_SafeImage-ELx0vaQA.js"
+    ]
+  },
+  "src/components/AuthActionScreen.tsx": {
+    "file": "assets/AuthActionScreen-BmoLDZSF.js",
+    "name": "AuthActionScreen",
+    "src": "src/components/AuthActionScreen.tsx",
+    "isDynamicEntry": true,
+    "imports": [
+      "_rolldown-runtime-WkwZ5CU-.js",
+      "_vendor-react-Bzkohmba.js",
+      "_vendor-firebase-auth-CO-Wlxne.js",
+      "_vendor-icons-a9WjdTgN.js",
+      "index.html"
+    ]
+  },
+  "src/components/EmailVerificationGate.tsx": {
+    "file": "assets/EmailVerificationGate-l2BhYx7U.js",
+    "name": "EmailVerificationGate",
+    "src": "src/components/EmailVerificationGate.tsx",
+    "isDynamicEntry": true,
+    "imports": [
+      "_rolldown-runtime-WkwZ5CU-.js",
+      "_vendor-react-Bzkohmba.js",
+      "_vendor-icons-a9WjdTgN.js",
+      "index.html"
+    ]
+  },
+  "src/components/SearchOverlay.tsx": {
+    "file": "assets/SearchOverlay-CKlXy4Qu.js",
+    "name": "SearchOverlay",
+    "src": "src/components/SearchOverlay.tsx",
+    "isDynamicEntry": true,
+    "imports": [
+      "_rolldown-runtime-WkwZ5CU-.js",
+      "_vendor-react-Bzkohmba.js",
+      "_vendor-icons-a9WjdTgN.js",
+      "index.html",
+      "_fuzzySearch-CjzZdyHy.js",
+      "_SafeImage-ELx0vaQA.js"
+    ]
+  },
+  "src/components/StoreOverlays.tsx": {
+    "file": "assets/StoreOverlays-CE8wSRjz.js",
+    "name": "StoreOverlays",
+    "src": "src/components/StoreOverlays.tsx",
+    "isDynamicEntry": true,
+    "imports": [
+      "_rolldown-runtime-WkwZ5CU-.js",
+      "_vendor-react-Bzkohmba.js",
+      "_vendor-icons-a9WjdTgN.js",
+      "index.html",
+      "_CartItemVariantEditor-KXxRbnxE.js",
+      "_SafeImage-ELx0vaQA.js"
+    ]
+  },
+  "src/pages/CartPage.tsx": {
+    "file": "assets/CartPage-x0XK8fSQ.js",
+    "name": "CartPage",
+    "src": "src/pages/CartPage.tsx",
+    "isDynamicEntry": true,
+    "imports": [
+      "_rolldown-runtime-WkwZ5CU-.js",
+      "_vendor-react-Bzkohmba.js",
+      "_vendor-icons-a9WjdTgN.js",
+      "index.html",
+      "_CartItemVariantEditor-KXxRbnxE.js",
+      "_SafeImage-ELx0vaQA.js"
+    ]
+  },
+  "src/pages/CataloguePage.tsx": {
+    "file": "assets/CataloguePage-VMg954ZS.js",
+    "name": "CataloguePage",
+    "src": "src/pages/CataloguePage.tsx",
+    "isDynamicEntry": true,
+    "imports": [
+      "_rolldown-runtime-WkwZ5CU-.js",
+      "_vendor-react-Bzkohmba.js",
+      "_vendor-icons-a9WjdTgN.js",
+      "index.html",
+      "_fuzzySearch-CjzZdyHy.js"
+    ]
+  },
+  "src/pages/CheckoutPage.tsx": {
+    "file": "assets/CheckoutPage-C-p4GfyE.js",
+    "name": "CheckoutPage",
+    "src": "src/pages/CheckoutPage.tsx",
+    "isDynamicEntry": true,
+    "imports": [
+      "_rolldown-runtime-WkwZ5CU-.js",
+      "_vendor-react-Bzkohmba.js",
+      "_vendor-icons-a9WjdTgN.js",
+      "index.html"
+    ]
+  },
+  "src/pages/ProductDetailsPage.tsx": {
+    "file": "assets/ProductDetailsPage-BhuFkfRb.js",
+    "name": "ProductDetailsPage",
+    "src": "src/pages/ProductDetailsPage.tsx",
+    "isDynamicEntry": true,
+    "imports": [
+      "_rolldown-runtime-WkwZ5CU-.js",
+      "_vendor-react-Bzkohmba.js",
+      "_vendor-icons-a9WjdTgN.js",
+      "index.html",
+      "_SafeImage-ELx0vaQA.js"
+    ]
+  },
+  "src/pages/SecondaryPages.tsx": {
+    "file": "assets/SecondaryPages-CQuFpY0n.js",
+    "name": "SecondaryPages",
+    "src": "src/pages/SecondaryPages.tsx",
+    "isDynamicEntry": true,
+    "imports": [
+      "_rolldown-runtime-WkwZ5CU-.js",
+      "_vendor-react-Bzkohmba.js",
+      "_vendor-icons-a9WjdTgN.js",
+      "index.html",
+      "_SafeImage-ELx0vaQA.js"
+    ]
+  },
+  "src/pages/TrackOrderPage.tsx": {
+    "file": "assets/TrackOrderPage-CTKF6118.js",
+    "name": "TrackOrderPage",
+    "src": "src/pages/TrackOrderPage.tsx",
+    "isDynamicEntry": true,
+    "imports": [
+      "_rolldown-runtime-WkwZ5CU-.js",
+      "_vendor-react-Bzkohmba.js",
+      "_vendor-icons-a9WjdTgN.js",
+      "index.html",
+      "_SafeImage-ELx0vaQA.js"
+    ]
+  }
+}

@@ -193,7 +193,6 @@ export interface DemoUser {
   phone: string;
   studentClass?: StudentClassLevel;
   authProvider?: 'password' | 'google';
-  emailOtpVerified?: boolean;
   role?: 'customer' | 'admin';
 }
 
@@ -205,7 +204,6 @@ export interface RegisterCustomerInput {
   phone: string;
   studentClass: StudentClassLevel;
   password: string;
-  adminCode?: string;
 }
 
 export type FloatingChatIconStyle =

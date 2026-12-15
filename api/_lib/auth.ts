@@ -2,23 +2,28 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import path from 'node:path';
+import { FieldValue } from 'firebase-admin/firestore';
 import nodemailer from 'nodemailer';
 import {
-  buildEmailVerificationTemplate,
+  buildEmailVerificationOtpTemplate,
   buildPasswordResetTemplate,
+  EMAIL_LOGO_CID,
 } from './emailTemplates';
 import {
   getFirebaseAdminAuth,
+  getFirebaseAdminFirestore,
   isAdminSdkPermissionOrCredentialError,
 } from './firebaseAdmin';
 
-export const OTP_TTL_MS = 5 * 60 * 1000;
-export const OTP_RESEND_COOLDOWN_MS = 60 * 1000;
-export const OTP_MAX_ATTEMPTS = 5;
+export const RESET_LINK_TTL_MS = 5 * 60 * 1000;
 export const RESET_RESEND_COOLDOWN_MS = 60 * 1000;
 
-const ADMIN_RATE_LIMIT_MAX_ATTEMPTS = 5;
-const ADMIN_RATE_LIMIT_WINDOW_MS = 15 * 60 * 1000;
+export const EMAIL_OTP_TTL_MS = 5 * 60 * 1000;
+export const EMAIL_OTP_RESEND_COOLDOWN_MS = 60 * 1000;
+export const EMAIL_OTP_MAX_ATTEMPTS = 5;
+export const EMAIL_OTP_COLLECTION = 'emailVerificationOtps';
+
+export const ADMIN_ALLOWED_EMAILS = ['arefinmart1@gmail.com'];
 
 export interface ApiRequest extends IncomingMessage {
   body?: unknown;
@@ -34,46 +39,25 @@ export interface VerifiedFirebaseUser {
   displayName?: string;
 }
 
-interface OtpRecord {
-  jti: string;
-  hash: Buffer;
-  email: string;
-  expiresAt: number;
-  resendAvailableAt: number;
-  attemptsLeft: number;
-}
-
-interface SignedOtpPayload {
-  v: 1;
-  jti: string;
+interface EmailOtpChallengeRecord {
   uid: string;
   email: string;
   otpHash: string;
-  iat: number;
-  exp: number;
-  resendAt: number;
-  attemptsLeft: number;
-}
-
-interface ClaimedAdminCodeRecord {
   salt: string;
-  hash: Buffer;
-}
-
-interface RateLimitRecord {
-  failures: number;
-  lockedUntil: number;
+  expiresAtMs: number;
+  resendAvailableAtMs: number;
+  attempts: number;
+  maxAttempts: number;
+  consumed: boolean;
+  invalidated: boolean;
+  createdAtMs: number;
+  updatedAtMs: number;
 }
 
 interface SharedAuthMemoryState {
-  otpStore: Map<string, OtpRecord>;
-  consumedJtis: Map<string, number>;
-  jtiAttemptsLeft: Map<string, number>;
   passwordResetCooldowns: Map<string, number>;
-  claimedAdminCodeRecord: ClaimedAdminCodeRecord | null;
-  adminCodeRateLimits: Map<string, RateLimitRecord>;
-  verifiedAdminUids: Set<string>;
-  ephemeralFallbackSecret: string | null;
+  emailOtpChallenges: Map<string, EmailOtpChallengeRecord>;
+  emailOtpIpCooldowns: Map<string, number>;
 }
 
 const globalForAuth = globalThis as typeof globalThis & {
@@ -83,15 +67,19 @@ const globalForAuth = globalThis as typeof globalThis & {
 const authState: SharedAuthMemoryState =
   globalForAuth.__arefinMartAuthState ||
   (globalForAuth.__arefinMartAuthState = {
-    otpStore: new Map<string, OtpRecord>(),
-    consumedJtis: new Map<string, number>(),
-    jtiAttemptsLeft: new Map<string, number>(),
     passwordResetCooldowns: new Map<string, number>(),
-    claimedAdminCodeRecord: null,
-    adminCodeRateLimits: new Map<string, RateLimitRecord>(),
-    verifiedAdminUids: new Set<string>(),
-    ephemeralFallbackSecret: null,
+    emailOtpChallenges: new Map<string, EmailOtpChallengeRecord>(),
+    emailOtpIpCooldowns: new Map<string, number>(),
   });
+if (!authState.passwordResetCooldowns) {
+  authState.passwordResetCooldowns = new Map<string, number>();
+}
+if (!authState.emailOtpChallenges) {
+  authState.emailOtpChallenges = new Map<string, EmailOtpChallengeRecord>();
+}
+if (!authState.emailOtpIpCooldowns) {
+  authState.emailOtpIpCooldowns = new Map<string, number>();
+}
 
 function cleanEnvSecret(value?: string): string {
   let cleaned = typeof value === 'string' ? value.trim() : '';
@@ -129,31 +117,6 @@ export function readFirebaseApiKey(): string {
     }
   }
   return '';
-}
-
-function getOtpSigningSecret(): string {
-  const explicit = cleanEnvSecret(process.env.OTP_SIGNING_SECRET);
-  if (explicit) return explicit;
-
-  // In stateless serverless environments (e.g. Vercel), derive a consistent
-  // server-only HMAC key from server-side secrets so send/verify lambdas align.
-  const smtpPass = cleanEnvSecret(process.env.SMTP_PASS);
-  const smtpUser = cleanEnvSecret(process.env.SMTP_USER);
-  const resendKey = cleanEnvSecret(process.env.RESEND_API_KEY);
-  const adminCode = cleanEnvSecret(process.env.ADMIN_ACCESS_CODE);
-  const apiKey = readFirebaseApiKey();
-
-  if (smtpPass || resendKey || adminCode) {
-    return crypto
-      .createHmac('sha256', smtpPass || resendKey || adminCode)
-      .update(`arefin-mart-otp-v1:${smtpUser}:${apiKey}`)
-      .digest('hex');
-  }
-
-  if (!authState.ephemeralFallbackSecret) {
-    authState.ephemeralFallbackSecret = crypto.randomBytes(32).toString('hex');
-  }
-  return authState.ephemeralFallbackSecret;
 }
 
 export function sendJson(res: ApiResponse, statusCode: number, payload: unknown): void {
@@ -365,73 +328,22 @@ export async function verifyFirebaseBearerToken(req: ApiRequest): Promise<Verifi
   }
 }
 
-function hashOtp(uid: string, email: string, jti: string, code: string): Buffer {
-  return crypto
-    .createHmac('sha256', getOtpSigningSecret())
-    .update(`${uid}:${email.toLowerCase()}:${jti}:${code}`)
-    .digest();
-}
-
-function signChallengePayload(payload: SignedOtpPayload): string {
-  const encoded = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
-  const sig = crypto
-    .createHmac('sha256', getOtpSigningSecret())
-    .update(encoded)
-    .digest('base64url');
-  return `${encoded}.${sig}`;
-}
-
-function verifyChallengeToken(token: string): SignedOtpPayload | null {
-  if (!token || typeof token !== 'string' || token.length > 2048) return null;
-  const parts = token.split('.');
-  if (parts.length !== 2) return null;
-  const [encoded, sig] = parts;
-  if (!encoded || !sig) return null;
-
-  const expectedSig = crypto
-    .createHmac('sha256', getOtpSigningSecret())
-    .update(encoded)
-    .digest('base64url');
-
-  const sigBuf = Buffer.from(sig);
-  const expectedBuf = Buffer.from(expectedSig);
-  if (sigBuf.length !== expectedBuf.length || !crypto.timingSafeEqual(sigBuf, expectedBuf)) {
-    return null;
-  }
-
-  try {
-    const parsed = JSON.parse(Buffer.from(encoded, 'base64url').toString('utf8')) as Partial<SignedOtpPayload>;
-    if (
-      parsed.v !== 1 ||
-      typeof parsed.jti !== 'string' ||
-      typeof parsed.uid !== 'string' ||
-      typeof parsed.email !== 'string' ||
-      typeof parsed.otpHash !== 'string' ||
-      typeof parsed.exp !== 'number' ||
-      typeof parsed.resendAt !== 'number' ||
-      typeof parsed.attemptsLeft !== 'number'
-    ) {
-      return null;
-    }
-    return parsed as SignedOtpPayload;
-  } catch {
-    return null;
-  }
-}
-
-function pruneExpiredOtps(): void {
-  const now = Date.now();
-  for (const [uid, record] of authState.otpStore.entries()) {
-    if (record.expiresAt <= now) {
-      authState.otpStore.delete(uid);
+function resolveRedEmailLogoPath(): string | null {
+  const candidates = [
+    path.resolve(process.cwd(), 'public/assets/aistudio/Red_Pen_Nib_and_Cube_Emblem.png'),
+    path.resolve(process.cwd(), '../public/assets/aistudio/Red_Pen_Nib_and_Cube_Emblem.png'),
+    path.resolve(process.cwd(), 'dist/assets/aistudio/Red_Pen_Nib_and_Cube_Emblem.png'),
+  ];
+  for (const candidate of candidates) {
+    try {
+      if (fs.existsSync(candidate)) {
+        return candidate;
+      }
+    } catch {
+      // Try next path
     }
   }
-  for (const [jti, exp] of authState.consumedJtis.entries()) {
-    if (exp <= now) {
-      authState.consumedJtis.delete(jti);
-      authState.jtiAttemptsLeft.delete(jti);
-    }
-  }
+  return null;
 }
 
 async function sendTransactionalEmail(params: {
@@ -439,16 +351,27 @@ async function sendTransactionalEmail(params: {
   subject: string;
   text: string;
   html: string;
+  logoPath?: string | null;
 }): Promise<void> {
-  const { toEmail, subject, text, html } = params;
+  const { toEmail, subject, text, html, logoPath } = params;
 
   const rawSmtpUser = cleanEnvSecret(process.env.SMTP_USER);
   const rawSmtpPass = cleanEnvSecret(process.env.SMTP_PASS);
   if (rawSmtpUser && rawSmtpPass) {
     const host = cleanEnvSecret(process.env.SMTP_HOST) || 'smtp.gmail.com';
     const port = Number(cleanEnvSecret(process.env.SMTP_PORT) || 465);
-    const fromAddress = cleanEnvSecret(process.env.SMTP_FROM) || `"Arefin Mart" <${rawSmtpUser}>`;
-    const isGmail = host.toLowerCase().includes('gmail.com');
+    const userLooksGmail =
+      rawSmtpUser.toLowerCase().endsWith('@gmail.com') ||
+      rawSmtpUser.toLowerCase().endsWith('@googlemail.com');
+    const passLooksResendKey = rawSmtpPass.startsWith('re_');
+    const isGmail =
+      host.toLowerCase().includes('gmail.com') ||
+      (userLooksGmail && !passLooksResendKey);
+    const rawFrom = cleanEnvSecret(process.env.SMTP_FROM);
+    const useRawFrom =
+      Boolean(rawFrom) &&
+      (!isGmail || !rawFrom.toLowerCase().includes('resend.dev'));
+    const fromAddress = useRawFrom ? rawFrom : `"Arefin Mart" <${rawSmtpUser}>`;
     const normalizedPass = isGmail ? rawSmtpPass.replace(/\s+/g, '') : rawSmtpPass;
 
     const transporter = nodemailer.createTransport({
@@ -465,6 +388,18 @@ async function sendTransactionalEmail(params: {
       subject,
       text,
       html,
+      ...(logoPath
+        ? {
+            attachments: [
+              {
+                filename: 'arefin-mart-logo.png',
+                path: logoPath,
+                cid: EMAIL_LOGO_CID,
+                contentDisposition: 'inline',
+              },
+            ],
+          }
+        : {}),
     });
     return;
   }
@@ -496,27 +431,623 @@ async function sendTransactionalEmail(params: {
   throw new Error('EMAIL_TRANSPORT_NOT_CONFIGURED');
 }
 
-export async function sendVerificationCodeEmail(params: {
-  toEmail: string;
-  recipientName?: string;
-  code: string;
-  verificationUrl?: string;
-  appBaseUrl?: string;
-}): Promise<void> {
-  const template = buildEmailVerificationTemplate({
-    recipientName: params.recipientName,
-    recipientEmail: params.toEmail,
-    otpCode: params.code,
-    verificationUrl: params.verificationUrl,
-    appBaseUrl: params.appBaseUrl || 'https://arefinmart.vercel.app',
-    expiresInMinutes: Math.round(OTP_TTL_MS / 60000),
+function hashEmailOtp(uid: string, email: string, otp: string, salt: string): string {
+  return crypto
+    .scryptSync(`${uid}:${email.trim().toLowerCase()}:${otp}`, salt, 32)
+    .toString('hex');
+}
+
+function constantTimeOtpMatches(params: {
+  uid: string;
+  email: string;
+  candidateOtp: string;
+  record: EmailOtpChallengeRecord;
+}): boolean {
+  if (!params.record.otpHash || !params.record.salt) {
+    return false;
+  }
+  const candidateHex = hashEmailOtp(
+    params.uid,
+    params.email,
+    params.candidateOtp,
+    params.record.salt
+  );
+  const expectedBuf = Buffer.from(params.record.otpHash, 'hex');
+  const candidateBuf = Buffer.from(candidateHex, 'hex');
+  if (expectedBuf.length === 0 || expectedBuf.length !== candidateBuf.length) {
+    return false;
+  }
+  return crypto.timingSafeEqual(expectedBuf, candidateBuf);
+}
+
+async function loadOtpChallenge(uid: string): Promise<EmailOtpChallengeRecord | null> {
+  try {
+    const snap = await getFirebaseAdminFirestore()
+      .collection(EMAIL_OTP_COLLECTION)
+      .doc(uid)
+      .get();
+    if (!snap.exists) {
+      return authState.emailOtpChallenges.get(uid) || null;
+    }
+    return snap.data() as EmailOtpChallengeRecord;
+  } catch (err) {
+    if (isAdminSdkPermissionOrCredentialError(err)) {
+      return authState.emailOtpChallenges.get(uid) || null;
+    }
+    return authState.emailOtpChallenges.get(uid) || null;
+  }
+}
+
+async function saveOtpChallenge(record: EmailOtpChallengeRecord): Promise<void> {
+  authState.emailOtpChallenges.set(record.uid, record);
+  try {
+    await getFirebaseAdminFirestore()
+      .collection(EMAIL_OTP_COLLECTION)
+      .doc(record.uid)
+      .set(record);
+  } catch (err) {
+    if (!isAdminSdkPermissionOrCredentialError(err)) {
+      throw err;
+    }
+  }
+}
+
+async function clearOtpChallenge(uid: string): Promise<void> {
+  authState.emailOtpChallenges.delete(uid);
+  try {
+    await getFirebaseAdminFirestore()
+      .collection(EMAIL_OTP_COLLECTION)
+      .doc(uid)
+      .delete();
+  } catch {
+    // Ignore cleanup errors
+  }
+}
+
+type VerifyOtpTransactionOutcome =
+  | { status: 'missing' }
+  | { status: 'expired'; resendAvailableAtMs: number }
+  | { status: 'attempts_exceeded'; resendAvailableAtMs: number }
+  | { status: 'invalid'; attemptsRemaining: number; resendAvailableAtMs: number }
+  | { status: 'matched'; previousRecord: EmailOtpChallengeRecord };
+
+async function verifyAndConsumeOtpChallenge(params: {
+  uid: string;
+  email: string;
+  otp: string;
+  now: number;
+}): Promise<VerifyOtpTransactionOutcome> {
+  const { uid, email, otp, now } = params;
+
+  const evaluateInMemory = (): VerifyOtpTransactionOutcome => {
+    const record = authState.emailOtpChallenges.get(uid);
+    if (!record || record.consumed || record.email !== email) {
+      return { status: 'missing' };
+    }
+    if (record.invalidated || record.attempts >= record.maxAttempts) {
+      return {
+        status: 'attempts_exceeded',
+        resendAvailableAtMs: record.resendAvailableAtMs,
+      };
+    }
+    if (now > record.expiresAtMs) {
+      return {
+        status: 'expired',
+        resendAvailableAtMs: record.resendAvailableAtMs,
+      };
+    }
+    if (!constantTimeOtpMatches({ uid, email, candidateOtp: otp, record })) {
+      const nextAttempts = record.attempts + 1;
+      const exhausted = nextAttempts >= record.maxAttempts;
+      authState.emailOtpChallenges.set(uid, {
+        ...record,
+        attempts: nextAttempts,
+        invalidated: exhausted,
+        otpHash: exhausted ? '' : record.otpHash,
+        updatedAtMs: now,
+      });
+      if (exhausted) {
+        return {
+          status: 'attempts_exceeded',
+          resendAvailableAtMs: record.resendAvailableAtMs,
+        };
+      }
+      return {
+        status: 'invalid',
+        attemptsRemaining: Math.max(0, record.maxAttempts - nextAttempts),
+        resendAvailableAtMs: record.resendAvailableAtMs,
+      };
+    }
+
+    const snapshotCopy = { ...record };
+    authState.emailOtpChallenges.set(uid, {
+      ...record,
+      consumed: true,
+      otpHash: '',
+      updatedAtMs: now,
+    });
+    return { status: 'matched', previousRecord: snapshotCopy };
+  };
+
+  try {
+    const db = getFirebaseAdminFirestore();
+    const docRef = db.collection(EMAIL_OTP_COLLECTION).doc(uid);
+
+    const outcome = await db.runTransaction<VerifyOtpTransactionOutcome>(async (tx) => {
+      const snap = await tx.get(docRef);
+      if (!snap.exists) {
+        return { status: 'missing' };
+      }
+      const record = snap.data() as EmailOtpChallengeRecord;
+      if (!record || record.consumed || record.email !== email) {
+        return { status: 'missing' };
+      }
+      if (record.invalidated || record.attempts >= record.maxAttempts) {
+        return {
+          status: 'attempts_exceeded',
+          resendAvailableAtMs: record.resendAvailableAtMs,
+        };
+      }
+      if (now > record.expiresAtMs) {
+        return {
+          status: 'expired',
+          resendAvailableAtMs: record.resendAvailableAtMs,
+        };
+      }
+
+      if (!constantTimeOtpMatches({ uid, email, candidateOtp: otp, record })) {
+        const nextAttempts = record.attempts + 1;
+        const exhausted = nextAttempts >= record.maxAttempts;
+        const updatedRecord: EmailOtpChallengeRecord = {
+          ...record,
+          attempts: nextAttempts,
+          invalidated: exhausted,
+          otpHash: exhausted ? '' : record.otpHash,
+          updatedAtMs: now,
+        };
+        tx.set(docRef, updatedRecord);
+        authState.emailOtpChallenges.set(uid, updatedRecord);
+
+        if (exhausted) {
+          return {
+            status: 'attempts_exceeded',
+            resendAvailableAtMs: record.resendAvailableAtMs,
+          };
+        }
+        return {
+          status: 'invalid',
+          attemptsRemaining: Math.max(0, record.maxAttempts - nextAttempts),
+          resendAvailableAtMs: record.resendAvailableAtMs,
+        };
+      }
+
+      const snapshotCopy = { ...record };
+      const consumedRecord: EmailOtpChallengeRecord = {
+        ...record,
+        consumed: true,
+        otpHash: '',
+        updatedAtMs: now,
+      };
+      tx.set(docRef, consumedRecord);
+      authState.emailOtpChallenges.set(uid, consumedRecord);
+      return { status: 'matched', previousRecord: snapshotCopy };
+    });
+
+    if (outcome.status === 'missing') {
+      const memoryRecord = authState.emailOtpChallenges.get(uid);
+      if (memoryRecord && !memoryRecord.consumed && memoryRecord.email === email) {
+        return evaluateInMemory();
+      }
+    }
+    return outcome;
+  } catch (err) {
+    if (isAdminSdkPermissionOrCredentialError(err)) {
+      return evaluateInMemory();
+    }
+    throw err;
+  }
+}
+
+export async function handleEmailOtpStatusGet(req: ApiRequest, res: ApiResponse): Promise<void> {
+  const verifiedUser = await verifyFirebaseBearerToken(req);
+  if (!verifiedUser) {
+    sendJson(res, 401, { ok: false, error: 'Authentication required.' });
+    return;
+  }
+
+  if (verifiedUser.emailVerified) {
+    sendJson(res, 200, {
+      ok: true,
+      emailVerified: true,
+      email: verifiedUser.email,
+      active: false,
+      invalidated: false,
+      expiresAtMs: 0,
+      resendAvailableAtMs: 0,
+      cooldownSecondsRemaining: 0,
+      attemptsRemaining: EMAIL_OTP_MAX_ATTEMPTS,
+    });
+    return;
+  }
+
+  const now = Date.now();
+  const record = await loadOtpChallenge(verifiedUser.uid);
+
+  if (!record || record.consumed || record.email !== verifiedUser.email) {
+    sendJson(res, 200, {
+      ok: true,
+      emailVerified: false,
+      email: verifiedUser.email,
+      active: false,
+      invalidated: false,
+      expiresAtMs: 0,
+      resendAvailableAtMs: 0,
+      cooldownSecondsRemaining: 0,
+      attemptsRemaining: EMAIL_OTP_MAX_ATTEMPTS,
+    });
+    return;
+  }
+
+  const cooldownSecondsRemaining =
+    record.resendAvailableAtMs > now
+      ? Math.max(1, Math.ceil((record.resendAvailableAtMs - now) / 1000))
+      : 0;
+  const attemptsRemaining = Math.max(0, record.maxAttempts - record.attempts);
+  const active =
+    !record.invalidated && !record.consumed && now <= record.expiresAtMs && attemptsRemaining > 0;
+
+  sendJson(res, 200, {
+    ok: true,
+    emailVerified: false,
+    email: verifiedUser.email,
+    active,
+    invalidated: Boolean(record.invalidated || attemptsRemaining <= 0),
+    expiresAtMs: record.expiresAtMs,
+    resendAvailableAtMs: record.resendAvailableAtMs,
+    cooldownSecondsRemaining,
+    attemptsRemaining,
+  });
+}
+
+export async function handleSendEmailOtp(req: ApiRequest, res: ApiResponse): Promise<void> {
+  const transport = getEmailTransportStatus();
+  if (!transport.configured) {
+    sendJson(res, 503, {
+      ok: false,
+      code: 'EMAIL_TRANSPORT_NOT_CONFIGURED',
+      error:
+        'Gmail SMTP is not configured yet. Set SMTP_USER and SMTP_PASS (16-character Gmail App Password) in your Vercel / server environment variables.',
+    });
+    return;
+  }
+
+  const verifiedUser = await verifyFirebaseBearerToken(req);
+  if (!verifiedUser) {
+    sendJson(res, 401, {
+      ok: false,
+      code: 'UNAUTHORIZED',
+      error: 'Please sign in first to receive your verification code.',
+    });
+    return;
+  }
+
+  if (verifiedUser.emailVerified) {
+    sendJson(res, 200, {
+      ok: true,
+      alreadyVerified: true,
+      emailVerified: true,
+      email: verifiedUser.email,
+    });
+    return;
+  }
+
+  const now = Date.now();
+  const clientIp = getClientIp(req);
+  const existingRecord = await loadOtpChallenge(verifiedUser.uid);
+
+  const ipCooldownUntil = authState.emailOtpIpCooldowns.get(`ip:${clientIp}`) || 0;
+  const userCooldownUntil = existingRecord?.resendAvailableAtMs || 0;
+  const activeCooldownUntil = Math.max(ipCooldownUntil, userCooldownUntil);
+  if (activeCooldownUntil > now) {
+    const retryAfterSec = Math.max(1, Math.ceil((activeCooldownUntil - now) / 1000));
+    sendJson(res, 429, {
+      ok: false,
+      code: 'RESEND_COOLDOWN',
+      retryAfterSec,
+      resendAvailableAtMs: activeCooldownUntil,
+      expiresAtMs: existingRecord?.expiresAtMs || 0,
+      error: `Please wait ${retryAfterSec}s before requesting a new verification code.`,
+    });
+    return;
+  }
+
+  const otpCode = crypto.randomInt(0, 1_000_000).toString().padStart(6, '0');
+  const salt = crypto.randomBytes(16).toString('hex');
+  const otpHash = hashEmailOtp(verifiedUser.uid, verifiedUser.email, otpCode, salt);
+  const expiresAtMs = now + EMAIL_OTP_TTL_MS;
+  const resendAvailableAtMs = now + EMAIL_OTP_RESEND_COOLDOWN_MS;
+
+  const challengeRecord: EmailOtpChallengeRecord = {
+    uid: verifiedUser.uid,
+    email: verifiedUser.email,
+    otpHash,
+    salt,
+    expiresAtMs,
+    resendAvailableAtMs,
+    attempts: 0,
+    maxAttempts: EMAIL_OTP_MAX_ATTEMPTS,
+    consumed: false,
+    invalidated: false,
+    createdAtMs: now,
+    updatedAtMs: now,
+  };
+
+  try {
+    await saveOtpChallenge(challengeRecord);
+  } catch {
+    sendJson(res, 500, {
+      ok: false,
+      error: 'Could not initialize your verification challenge. Please try again.',
+    });
+    return;
+  }
+
+  let recipientGreetingName = verifiedUser.displayName?.trim() || '';
+  if (!recipientGreetingName) {
+    try {
+      const userSnap = await getFirebaseAdminFirestore()
+        .collection('users')
+        .doc(verifiedUser.uid)
+        .get();
+      if (userSnap.exists) {
+        const udata = userSnap.data() as Record<string, unknown> | undefined;
+        const fullName = typeof udata?.fullName === 'string' ? udata.fullName.trim() : '';
+        const username = typeof udata?.username === 'string' ? udata.username.trim() : '';
+        const firstName = typeof udata?.firstName === 'string' ? udata.firstName.trim() : '';
+        recipientGreetingName = fullName || username || firstName;
+      }
+    } catch {
+      // Fall through to Firebase Auth lookup / email local-part fallback
+    }
+  }
+  if (!recipientGreetingName) {
+    const authHeader = req.headers.authorization;
+    const rawToken =
+      typeof authHeader === 'string' && authHeader.startsWith('Bearer ')
+        ? authHeader.slice('Bearer '.length).trim()
+        : '';
+    const firebaseApiKey = readFirebaseApiKey();
+    if (rawToken && firebaseApiKey) {
+      try {
+        const lookupResp = await fetch(
+          `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(firebaseApiKey)}`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ idToken: rawToken }),
+          }
+        );
+        if (lookupResp.ok) {
+          const lookupData = (await lookupResp.json()) as {
+            users?: Array<{ displayName?: string }>;
+          };
+          const freshName = lookupData.users?.[0]?.displayName?.trim();
+          if (freshName) recipientGreetingName = freshName;
+        }
+      } catch {
+        // Non-blocking lookup
+      }
+    }
+  }
+  if (!recipientGreetingName) {
+    recipientGreetingName = verifiedUser.email.split('@')[0] || 'Customer';
+  }
+
+  const appBaseUrl = resolveAppBaseUrl(req);
+  const logoPath = transport.provider === 'smtp' ? resolveRedEmailLogoPath() : null;
+  const template = buildEmailVerificationOtpTemplate({
+    recipientName: recipientGreetingName,
+    recipientEmail: verifiedUser.email,
+    otpCode,
+    appBaseUrl,
+    expiresInMinutes: Math.round(EMAIL_OTP_TTL_MS / 60000),
+    useCidLogo: Boolean(logoPath),
   });
 
-  await sendTransactionalEmail({
-    toEmail: params.toEmail,
-    subject: template.subject,
-    text: template.text,
-    html: template.html,
+  try {
+    await sendTransactionalEmail({
+      toEmail: verifiedUser.email,
+      subject: template.subject,
+      text: template.text,
+      html: template.html,
+      logoPath,
+    });
+
+    authState.emailOtpIpCooldowns.set(`ip:${clientIp}`, now + 10_000);
+
+    sendJson(res, 200, {
+      ok: true,
+      emailSent: true,
+      email: verifiedUser.email,
+      expiresAtMs,
+      resendAvailableAtMs,
+      cooldownSeconds: Math.round(EMAIL_OTP_RESEND_COOLDOWN_MS / 1000),
+      expiresInSeconds: Math.round(EMAIL_OTP_TTL_MS / 1000),
+      attemptsRemaining: EMAIL_OTP_MAX_ATTEMPTS,
+    });
+  } catch (err) {
+    await clearOtpChallenge(verifiedUser.uid);
+
+    const errMsg = err instanceof Error ? err.message : '';
+    const errCode =
+      typeof err === 'object' && err !== null && 'code' in err
+        ? String((err as { code?: unknown }).code || '')
+        : '';
+    console.error('[auth/send-email-otp] Email delivery failed:', errCode, errMsg);
+    const isAuthFailure =
+      errMsg.includes('535') ||
+      errMsg.toLowerCase().includes('username and password not accepted') ||
+      errMsg.toLowerCase().includes('invalid login');
+
+    sendJson(res, 502, {
+      ok: false,
+      code: 'EMAIL_SEND_FAILED',
+      error: isAuthFailure
+        ? 'Gmail SMTP authentication failed. Check that SMTP_USER is your Gmail address and SMTP_PASS is a valid 16-character Gmail App Password.'
+        : 'We could not deliver your verification code right now. Please try again.',
+    });
+  }
+}
+
+export async function handleVerifyEmailOtp(req: ApiRequest, res: ApiResponse): Promise<void> {
+  const verifiedUser = await verifyFirebaseBearerToken(req);
+  if (!verifiedUser) {
+    sendJson(res, 401, {
+      ok: false,
+      code: 'UNAUTHORIZED',
+      error: 'Authentication required. Please sign in and try again.',
+    });
+    return;
+  }
+
+  if (verifiedUser.emailVerified) {
+    await clearOtpChallenge(verifiedUser.uid);
+    sendJson(res, 200, {
+      ok: true,
+      emailVerified: true,
+      alreadyVerified: true,
+      email: verifiedUser.email,
+    });
+    return;
+  }
+
+  const body = await readJsonBody<{ otp?: unknown }>(req);
+  const rawOtp = typeof body.otp === 'string' ? body.otp.replace(/\s+/g, '').trim() : '';
+  if (!/^\d{6}$/.test(rawOtp)) {
+    sendJson(res, 400, {
+      ok: false,
+      code: 'INVALID_OTP_FORMAT',
+      error: 'Please enter a valid 6-digit numeric verification code.',
+    });
+    return;
+  }
+
+  const now = Date.now();
+  let outcome: VerifyOtpTransactionOutcome;
+  try {
+    outcome = await verifyAndConsumeOtpChallenge({
+      uid: verifiedUser.uid,
+      email: verifiedUser.email,
+      otp: rawOtp,
+      now,
+    });
+  } catch {
+    sendJson(res, 500, {
+      ok: false,
+      error: 'Could not verify your code right now. Please try again.',
+    });
+    return;
+  }
+
+  if (outcome.status === 'missing') {
+    sendJson(res, 400, {
+      ok: false,
+      code: 'OTP_MISSING',
+      error: 'No active verification code found. Please click Resend Code to get a fresh 6-digit OTP.',
+    });
+    return;
+  }
+
+  if (outcome.status === 'attempts_exceeded') {
+    const cooldownLeft =
+      outcome.resendAvailableAtMs > now
+        ? Math.max(1, Math.ceil((outcome.resendAvailableAtMs - now) / 1000))
+        : 0;
+    sendJson(res, 429, {
+      ok: false,
+      code: 'OTP_ATTEMPTS_EXCEEDED',
+      attemptsRemaining: 0,
+      resendAvailableAtMs: outcome.resendAvailableAtMs,
+      error:
+        cooldownLeft > 0
+          ? `Too many incorrect attempts. This code has been locked—please request a new code in ${cooldownLeft}s.`
+          : 'Too many incorrect attempts. This code has been invalidated—please click Resend Code to get a new 6-digit OTP.',
+    });
+    return;
+  }
+
+  if (outcome.status === 'expired') {
+    sendJson(res, 400, {
+      ok: false,
+      code: 'OTP_EXPIRED',
+      resendAvailableAtMs: outcome.resendAvailableAtMs,
+      error: 'This 6-digit code expired after 5 minutes. Please request a new verification code.',
+    });
+    return;
+  }
+
+  if (outcome.status === 'invalid') {
+    const attemptsLabel =
+      outcome.attemptsRemaining === 1
+        ? '1 attempt remaining'
+        : `${outcome.attemptsRemaining} attempts remaining`;
+    sendJson(res, 400, {
+      ok: false,
+      code: 'OTP_INVALID',
+      attemptsRemaining: outcome.attemptsRemaining,
+      resendAvailableAtMs: outcome.resendAvailableAtMs,
+      error: `Incorrect verification code (${attemptsLabel}). Please double-check your inbox.`,
+    });
+    return;
+  }
+
+  // Verified OTP matched — mark emailVerified: true via Firebase Admin SDK
+  try {
+    await getFirebaseAdminAuth().updateUser(verifiedUser.uid, { emailVerified: true });
+  } catch (updateErr) {
+    // Restore challenge if Firebase Admin SDK could not update the user record
+    await saveOtpChallenge(outcome.previousRecord).catch(() => {});
+
+    if (isAdminSdkPermissionOrCredentialError(updateErr)) {
+      sendJson(res, 503, {
+        ok: false,
+        code: 'ADMIN_SDK_PERMISSION_REQUIRED',
+        error:
+          'Firebase Admin SDK needs Authentication Admin permission (roles/firebaseauth.admin) on your Firebase project to mark emailVerified as true.',
+      });
+      return;
+    }
+
+    sendJson(res, 500, {
+      ok: false,
+      error: 'Could not finalize email verification right now. Please try again.',
+    });
+    return;
+  }
+
+  // Record OTP verification metadata on user profile if Admin Firestore access is available
+  try {
+    await getFirebaseAdminFirestore()
+      .collection('users')
+      .doc(verifiedUser.uid)
+      .set(
+        {
+          emailOtpVerified: true,
+          emailOtpVerifiedAt: FieldValue.serverTimestamp(),
+          updatedAt: FieldValue.serverTimestamp(),
+        },
+        { merge: true }
+      );
+  } catch {
+    // Non-blocking if profile doc is handled separately or IAM datastore role is optional
+  }
+
+  await clearOtpChallenge(verifiedUser.uid);
+
+  sendJson(res, 200, {
+    ok: true,
+    emailVerified: true,
+    email: verifiedUser.email,
   });
 }
 
@@ -526,7 +1057,7 @@ function isValidActionTokenParam(token?: unknown): token is string {
 
 function buildCustomActionUrl(params: {
   appBaseUrl: string;
-  mode: 'verifyEmail' | 'resetPassword';
+  mode: 'resetPassword';
   oobCode: string;
   actionTokenId?: string | null;
   expiresAtMs: number;
@@ -541,337 +1072,6 @@ function buildCustomActionUrl(params: {
   url.searchParams.set('actionType', params.mode);
   url.searchParams.set('exp', String(params.expiresAtMs));
   return url.toString();
-}
-
-export async function handleEmailOtpStatus(res: ApiResponse): Promise<void> {
-  const status = getEmailTransportStatus();
-  sendJson(res, 200, {
-    configured: status.configured,
-    provider: status.provider,
-  });
-}
-
-export async function handleSendEmailOtp(req: ApiRequest, res: ApiResponse): Promise<void> {
-  pruneExpiredOtps();
-
-  const verifiedUser = await verifyFirebaseBearerToken(req);
-  if (!verifiedUser) {
-    sendJson(res, 401, {
-      ok: false,
-      error: 'Please sign in first before requesting a verification code.',
-    });
-    return;
-  }
-
-  const transport = getEmailTransportStatus();
-  if (!transport.configured) {
-    sendJson(res, 503, {
-      ok: false,
-      code: 'EMAIL_TRANSPORT_NOT_CONFIGURED',
-      error:
-        'Gmail verification email sender is not configured yet. Add SMTP_USER and a 16-character Gmail App Password (SMTP_PASS) in your server / Vercel Environment Variables.',
-    });
-    return;
-  }
-
-  const body = await readJsonBody<{
-    challengeToken?: unknown;
-    actionTokenId?: unknown;
-    actionExpMs?: unknown;
-  }>(req);
-  const previousChallengeToken =
-    typeof body.challengeToken === 'string' ? body.challengeToken : '';
-  const actionTokenId = isValidActionTokenParam(body.actionTokenId)
-    ? body.actionTokenId.trim()
-    : null;
-
-  const now = Date.now();
-  const existingMem = authState.otpStore.get(verifiedUser.uid);
-  const existingToken = previousChallengeToken
-    ? verifyChallengeToken(previousChallengeToken)
-    : null;
-
-  const activeResendAt = Math.max(
-    existingMem ? existingMem.resendAvailableAt : 0,
-    existingToken &&
-      existingToken.uid === verifiedUser.uid &&
-      existingToken.email === verifiedUser.email &&
-      !authState.consumedJtis.has(existingToken.jti)
-      ? existingToken.resendAt
-      : 0
-  );
-
-  if (activeResendAt > now) {
-    const retryAfterSec = Math.max(1, Math.ceil((activeResendAt - now) / 1000));
-    sendJson(res, 429, {
-      ok: false,
-      code: 'RESEND_COOLDOWN',
-      retryAfterSec,
-      error: `Please wait ${retryAfterSec}s before requesting another code.`,
-    });
-    return;
-  }
-
-  const code = String(crypto.randomInt(100000, 1000000));
-  const jti = crypto.randomBytes(16).toString('hex');
-  const otpHashBuf = hashOtp(verifiedUser.uid, verifiedUser.email, jti, code);
-  const requestedExpMs =
-    typeof body.actionExpMs === 'number' &&
-    Number.isFinite(body.actionExpMs) &&
-    body.actionExpMs > now &&
-    body.actionExpMs <= now + OTP_TTL_MS
-      ? body.actionExpMs
-      : now + OTP_TTL_MS;
-  const expiresAt = requestedExpMs;
-  const resendAvailableAt = now + OTP_RESEND_COOLDOWN_MS;
-  const appBaseUrl = resolveAppBaseUrl(req);
-
-  let verificationUrl: string | undefined;
-  try {
-    const continueUrlObj = new URL(appBaseUrl);
-    if (actionTokenId) {
-      continueUrlObj.searchParams.set('tid', actionTokenId);
-    }
-    continueUrlObj.searchParams.set('actionType', 'verifyEmail');
-    continueUrlObj.searchParams.set('exp', String(expiresAt));
-
-    const firebaseVerifyLink = await getFirebaseAdminAuth().generateEmailVerificationLink(
-      verifiedUser.email,
-      { url: continueUrlObj.toString(), handleCodeInApp: false }
-    );
-    const oobCode = new URL(firebaseVerifyLink).searchParams.get('oobCode')?.trim();
-    if (oobCode) {
-      verificationUrl = buildCustomActionUrl({
-        appBaseUrl,
-        mode: 'verifyEmail',
-        oobCode,
-        actionTokenId,
-        expiresAtMs: expiresAt,
-      });
-    }
-  } catch {
-    // If IAM isn't ready for generateEmailVerificationLink, still deliver the 6-digit OTP email.
-  }
-
-  const record: OtpRecord = {
-    jti,
-    hash: otpHashBuf,
-    email: verifiedUser.email,
-    expiresAt,
-    resendAvailableAt,
-    attemptsLeft: OTP_MAX_ATTEMPTS,
-  };
-  authState.otpStore.set(verifiedUser.uid, record);
-  authState.jtiAttemptsLeft.set(jti, OTP_MAX_ATTEMPTS);
-
-  const challengeToken = signChallengePayload({
-    v: 1,
-    jti,
-    uid: verifiedUser.uid,
-    email: verifiedUser.email,
-    otpHash: otpHashBuf.toString('hex'),
-    iat: now,
-    exp: expiresAt,
-    resendAt: resendAvailableAt,
-    attemptsLeft: OTP_MAX_ATTEMPTS,
-  });
-
-  try {
-    await sendVerificationCodeEmail({
-      toEmail: verifiedUser.email,
-      recipientName: verifiedUser.displayName,
-      code,
-      verificationUrl,
-      appBaseUrl,
-    });
-
-    sendJson(res, 200, {
-      ok: true,
-      email: verifiedUser.email,
-      challengeToken,
-      hasDirectVerifyLink: Boolean(verificationUrl),
-      cooldownSeconds: Math.round(OTP_RESEND_COOLDOWN_MS / 1000),
-      expiresInSeconds: Math.max(1, Math.round((expiresAt - now) / 1000)),
-    });
-  } catch (err) {
-    authState.otpStore.delete(verifiedUser.uid);
-    authState.jtiAttemptsLeft.delete(jti);
-    const errMsg = err instanceof Error ? err.message : '';
-    const isAuthFailure =
-      errMsg.includes('535') ||
-      errMsg.toLowerCase().includes('username and password not accepted') ||
-      errMsg.toLowerCase().includes('invalid login');
-
-    sendJson(res, 502, {
-      ok: false,
-      code: 'EMAIL_SEND_FAILED',
-      error: isAuthFailure
-        ? 'Gmail SMTP authentication failed. Check that SMTP_USER is your Gmail address and SMTP_PASS is a valid 16-character Gmail App Password.'
-        : 'We could not deliver the verification email right now. Please verify your SMTP configuration and try again.',
-    });
-  }
-}
-
-export async function handleVerifyEmailOtp(req: ApiRequest, res: ApiResponse): Promise<void> {
-  pruneExpiredOtps();
-
-  const verifiedUser = await verifyFirebaseBearerToken(req);
-  if (!verifiedUser) {
-    sendJson(res, 401, {
-      ok: false,
-      error: 'Session expired. Please sign in again.',
-    });
-    return;
-  }
-
-  const body = await readJsonBody<{ code?: unknown; challengeToken?: unknown }>(req);
-  const rawCode = typeof body.code === 'string' ? body.code : '';
-  const digits = rawCode.replace(/\D/g, '');
-  if (digits.length !== 6) {
-    sendJson(res, 400, {
-      ok: false,
-      error: 'Please enter the exact 6-digit verification code sent to your email.',
-    });
-    return;
-  }
-
-  const signedPayload =
-    typeof body.challengeToken === 'string' ? verifyChallengeToken(body.challengeToken) : null;
-  const memRecord = authState.otpStore.get(verifiedUser.uid);
-
-  const validSigned =
-    signedPayload &&
-    signedPayload.uid === verifiedUser.uid &&
-    signedPayload.email === verifiedUser.email &&
-    !authState.consumedJtis.has(signedPayload.jti)
-      ? signedPayload
-      : null;
-
-  const validMem =
-    memRecord &&
-    memRecord.email === verifiedUser.email &&
-    !authState.consumedJtis.has(memRecord.jti)
-      ? memRecord
-      : null;
-
-  if (!validSigned && !validMem) {
-    sendJson(res, 400, {
-      ok: false,
-      error: 'No active verification code found. Click "Resend Code" to receive a new code.',
-    });
-    return;
-  }
-
-  const activeJti = validSigned ? validSigned.jti : validMem!.jti;
-  const activeExpiresAt = validSigned ? validSigned.exp : validMem!.expiresAt;
-  const expectedHashBuf = validSigned
-    ? Buffer.from(validSigned.otpHash, 'hex')
-    : validMem!.hash;
-
-  const trackedAttempts = authState.jtiAttemptsLeft.get(activeJti);
-  const baseAttemptsLeft = Math.min(
-    validSigned ? validSigned.attemptsLeft : OTP_MAX_ATTEMPTS,
-    typeof trackedAttempts === 'number' ? trackedAttempts : OTP_MAX_ATTEMPTS
-  );
-
-  if (Date.now() > activeExpiresAt) {
-    if (validMem && validMem.jti === activeJti) {
-      authState.otpStore.delete(verifiedUser.uid);
-    }
-    authState.consumedJtis.set(activeJti, Date.now() + OTP_TTL_MS);
-    sendJson(res, 400, {
-      ok: false,
-      error: 'Your verification code has expired. Click "Resend Code" to get a new one.',
-    });
-    return;
-  }
-
-  if (baseAttemptsLeft <= 0) {
-    if (validMem && validMem.jti === activeJti) {
-      authState.otpStore.delete(verifiedUser.uid);
-    }
-    authState.consumedJtis.set(activeJti, activeExpiresAt);
-    sendJson(res, 429, {
-      ok: false,
-      attemptsExhausted: true,
-      error: 'Too many failed attempts. Request a fresh verification code.',
-    });
-    return;
-  }
-
-  const candidateHash = hashOtp(verifiedUser.uid, verifiedUser.email, activeJti, digits);
-  const isValid =
-    candidateHash.length === expectedHashBuf.length &&
-    crypto.timingSafeEqual(expectedHashBuf, candidateHash);
-
-  if (!isValid) {
-    const remaining = baseAttemptsLeft - 1;
-    authState.jtiAttemptsLeft.set(activeJti, remaining);
-    if (validMem && validMem.jti === activeJti) {
-      validMem.attemptsLeft = remaining;
-    }
-
-    if (remaining <= 0) {
-      if (validMem && validMem.jti === activeJti) {
-        authState.otpStore.delete(verifiedUser.uid);
-      }
-      authState.consumedJtis.set(activeJti, activeExpiresAt);
-      sendJson(res, 429, {
-        ok: false,
-        attemptsExhausted: true,
-        error: 'Too many incorrect attempts. Please click "Resend Code" for a new code.',
-      });
-      return;
-    }
-
-    const nextChallengeToken = validSigned
-      ? signChallengePayload({
-          ...validSigned,
-          attemptsLeft: remaining,
-        })
-      : undefined;
-
-    sendJson(res, 400, {
-      ok: false,
-      nextChallengeToken,
-      error: `Incorrect verification code. ${remaining} attempt${remaining === 1 ? '' : 's'} remaining.`,
-    });
-    return;
-  }
-
-  try {
-    await getFirebaseAdminAuth().updateUser(verifiedUser.uid, {
-      emailVerified: true,
-    });
-  } catch (adminErr) {
-    if (isAdminSdkPermissionOrCredentialError(adminErr)) {
-      sendJson(res, 503, {
-        ok: false,
-        code: 'ADMIN_SDK_PERMISSION_REQUIRED',
-        error:
-          'Firebase Admin SDK needs Authentication Admin permission on your Firebase project to mark accounts as verified. Please grant the role in Google Cloud IAM or click the verification button in your email.',
-      });
-      return;
-    }
-    sendJson(res, 500, {
-      ok: false,
-      error: 'Could not finalize email verification right now. Please try again.',
-    });
-    return;
-  }
-
-  authState.consumedJtis.set(activeJti, activeExpiresAt);
-  authState.jtiAttemptsLeft.delete(activeJti);
-  if (validMem && validMem.jti === activeJti) {
-    authState.otpStore.delete(verifiedUser.uid);
-  }
-
-  sendJson(res, 200, {
-    ok: true,
-    email: verifiedUser.email,
-    firebaseEmailVerified: true,
-    verifiedAt: new Date().toISOString(),
-  });
 }
 
 export async function handleSendPasswordReset(req: ApiRequest, res: ApiResponse): Promise<void> {
@@ -924,9 +1124,9 @@ export async function handleSendPasswordReset(req: ApiRequest, res: ApiResponse)
     typeof body.actionExpMs === 'number' &&
     Number.isFinite(body.actionExpMs) &&
     body.actionExpMs > now &&
-    body.actionExpMs <= now + OTP_TTL_MS
+    body.actionExpMs <= now + RESET_LINK_TTL_MS
       ? body.actionExpMs
-      : now + OTP_TTL_MS;
+      : now + RESET_LINK_TTL_MS;
   const appBaseUrl = resolveAppBaseUrl(req);
 
   let userRecord: { email?: string; displayName?: string; disabled?: boolean } | null = null;
@@ -1012,12 +1212,14 @@ export async function handleSendPasswordReset(req: ApiRequest, res: ApiResponse)
     return;
   }
 
+  const logoPath = transport.provider === 'smtp' ? resolveRedEmailLogoPath() : null;
   const template = buildPasswordResetTemplate({
     recipientName: userRecord.displayName,
     recipientEmail: rawEmail,
     resetUrl,
     appBaseUrl,
-    expiresInMinutes: Math.round(OTP_TTL_MS / 60000),
+    expiresInMinutes: Math.round(RESET_LINK_TTL_MS / 60000),
+    useCidLogo: Boolean(logoPath),
   });
 
   try {
@@ -1026,6 +1228,7 @@ export async function handleSendPasswordReset(req: ApiRequest, res: ApiResponse)
       subject: template.subject,
       text: template.text,
       html: template.html,
+      logoPath,
     });
 
     const cooldownUntil = now + RESET_RESEND_COOLDOWN_MS;
@@ -1040,6 +1243,11 @@ export async function handleSendPasswordReset(req: ApiRequest, res: ApiResponse)
     });
   } catch (err) {
     const errMsg = err instanceof Error ? err.message : '';
+    const errCode =
+      typeof err === 'object' && err !== null && 'code' in err
+        ? String((err as { code?: unknown }).code || '')
+        : '';
+    console.error('[auth/send-password-reset] Email delivery failed:', errCode, errMsg);
     const isAuthFailure =
       errMsg.includes('535') ||
       errMsg.toLowerCase().includes('username and password not accepted') ||
@@ -1055,380 +1263,25 @@ export async function handleSendPasswordReset(req: ApiRequest, res: ApiResponse)
   }
 }
 
-const ADMIN_SESSION_COOKIE = 'arefin_admin_session';
-const ADMIN_SESSION_TTL_MS = 12 * 60 * 60 * 1000;
-const BOOTSTRAP_ADMIN_EMAIL = 'arefinmart1@gmail.com';
-
-function isBootstrapAdmin(user: VerifiedFirebaseUser): boolean {
-  return Boolean(user.emailVerified && user.email === BOOTSTRAP_ADMIN_EMAIL);
+function isAuthorizedAdminEmailAddress(email?: string | null): boolean {
+  if (!email) return false;
+  return ADMIN_ALLOWED_EMAILS.includes(email.trim().toLowerCase());
 }
 
-function getEnvAdminCodeState(): {
-  hasRawEnv: boolean;
-  code: string;
-  envFormatValid: boolean;
-} {
-  const normalized = cleanEnvSecret(process.env.ADMIN_ACCESS_CODE).replace(/\s+/g, '');
-  if (!normalized) {
-    return { hasRawEnv: false, code: '', envFormatValid: true };
-  }
-  const envFormatValid = /^\d{6}$/.test(normalized);
-  return {
-    hasRawEnv: true,
-    code: envFormatValid ? normalized : '',
-    envFormatValid,
-  };
-}
-
-function getEnvAdminCode(): string {
-  return getEnvAdminCodeState().code;
-}
-
-function isAdminCodeConfigured(): boolean {
-  return Boolean(authState.claimedAdminCodeRecord || getEnvAdminCode());
-}
-
-function parseCookies(req: ApiRequest): Record<string, string> {
-  const raw = req.headers.cookie;
-  if (!raw || typeof raw !== 'string') return {};
-  const result: Record<string, string> = {};
-  for (const part of raw.split(';')) {
-    const idx = part.indexOf('=');
-    if (idx <= 0) continue;
-    const key = part.slice(0, idx).trim();
-    const val = part.slice(idx + 1).trim();
-    if (key) {
-      try {
-        result[key] = decodeURIComponent(val);
-      } catch {
-        result[key] = val;
-      }
-    }
-  }
-  return result;
-}
-
-function signAdminSessionCookieValue(uid: string): string {
-  const payload = Buffer.from(
-    JSON.stringify({ uid, exp: Date.now() + ADMIN_SESSION_TTL_MS }),
-    'utf8'
-  ).toString('base64url');
-  const sig = crypto
-    .createHmac('sha256', getOtpSigningSecret())
-    .update(`admin-session:${payload}`)
-    .digest('base64url');
-  return `${payload}.${sig}`;
-}
-
-function verifyAdminSessionCookie(req: ApiRequest, expectedUid: string): boolean {
-  const token = parseCookies(req)[ADMIN_SESSION_COOKIE];
-  if (!token) return false;
-  const parts = token.split('.');
-  if (parts.length !== 2) return false;
-  const [payload, sig] = parts;
-  if (!payload || !sig) return false;
-
-  const expectedSig = crypto
-    .createHmac('sha256', getOtpSigningSecret())
-    .update(`admin-session:${payload}`)
-    .digest('base64url');
-  const sigBuf = Buffer.from(sig);
-  const expectedBuf = Buffer.from(expectedSig);
-  if (sigBuf.length !== expectedBuf.length || !crypto.timingSafeEqual(sigBuf, expectedBuf)) {
-    return false;
-  }
-  try {
-    const parsed = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')) as {
-      uid?: string;
-      exp?: number;
-    };
-    return (
-      typeof parsed.uid === 'string' &&
-      parsed.uid === expectedUid &&
-      typeof parsed.exp === 'number' &&
-      parsed.exp > Date.now()
-    );
-  } catch {
-    return false;
-  }
-}
-
-function isHttpsRequest(req: ApiRequest): boolean {
-  const proto = req.headers['x-forwarded-proto'];
-  if (typeof proto === 'string' && proto.split(',')[0].trim() === 'https') return true;
-  return Boolean((req.socket as { encrypted?: boolean } | undefined)?.encrypted);
-}
-
-function setAdminSessionCookie(req: ApiRequest, res: ApiResponse, uid: string): void {
-  const value = encodeURIComponent(signAdminSessionCookieValue(uid));
-  const secure = isHttpsRequest(req);
-  const attrs = [`${ADMIN_SESSION_COOKIE}=${value}`, 'Path=/', 'HttpOnly'];
-  if (secure) {
-    attrs.push('Secure', 'SameSite=None', 'Partitioned');
-  } else {
-    attrs.push('SameSite=Lax');
-  }
-  attrs.push(`Max-Age=${Math.floor(ADMIN_SESSION_TTL_MS / 1000)}`);
-  res.setHeader('Set-Cookie', attrs.join('; '));
-}
-
-function clearAdminSessionCookie(req: ApiRequest, res: ApiResponse): void {
-  const secure = isHttpsRequest(req);
-  const attrs = [`${ADMIN_SESSION_COOKIE}=`, 'Path=/', 'HttpOnly'];
-  if (secure) {
-    attrs.push('Secure', 'SameSite=None', 'Partitioned');
-  } else {
-    attrs.push('SameSite=Lax');
-  }
-  attrs.push('Max-Age=0');
-  res.setHeader('Set-Cookie', attrs.join('; '));
-}
-
-function hasVerifiedAdminSession(req: ApiRequest, user: VerifiedFirebaseUser): boolean {
-  return (
-    authState.verifiedAdminUids.has(user.uid) ||
-    verifyAdminSessionCookie(req, user.uid) ||
-    isBootstrapAdmin(user)
-  );
-}
-
-function verifySubmittedAdminCode(candidateCode: string): boolean {
-  if (authState.claimedAdminCodeRecord) {
-    const candidateHash = crypto.scryptSync(
-      candidateCode,
-      authState.claimedAdminCodeRecord.salt,
-      64
-    );
-    return (
-      candidateHash.length === authState.claimedAdminCodeRecord.hash.length &&
-      crypto.timingSafeEqual(authState.claimedAdminCodeRecord.hash, candidateHash)
-    );
-  }
-  const secret = getOtpSigningSecret();
-  const envCode = getEnvAdminCode();
-  if (envCode) {
-    const a = crypto.createHmac('sha256', secret).update(envCode).digest();
-    const b = crypto.createHmac('sha256', secret).update(candidateCode).digest();
-    return a.length === b.length && crypto.timingSafeEqual(a, b);
-  }
-  return false;
-}
-
-function checkRateLimitLocked(key: string): number | null {
-  const now = Date.now();
-  const entry = authState.adminCodeRateLimits.get(key);
-  if (!entry) return null;
-  if (entry.lockedUntil > now) {
-    return Math.max(1, Math.ceil((entry.lockedUntil - now) / 1000));
-  }
-  if (entry.lockedUntil > 0 && entry.lockedUntil <= now) {
-    authState.adminCodeRateLimits.delete(key);
-  }
-  return null;
-}
-
-function recordAdminCodeFailure(key: string): number | null {
-  const now = Date.now();
-  const existing = authState.adminCodeRateLimits.get(key) || { failures: 0, lockedUntil: 0 };
-  existing.failures += 1;
-  if (existing.failures >= ADMIN_RATE_LIMIT_MAX_ATTEMPTS) {
-    existing.lockedUntil = now + ADMIN_RATE_LIMIT_WINDOW_MS;
-    existing.failures = 0;
-    authState.adminCodeRateLimits.set(key, existing);
-    return Math.ceil(ADMIN_RATE_LIMIT_WINDOW_MS / 1000);
-  }
-  authState.adminCodeRateLimits.set(key, existing);
-  return null;
-}
-
-function clearAdminCodeFailures(key: string): void {
-  authState.adminCodeRateLimits.delete(key);
-}
-
-export async function handleAdminCodeStatus(res: ApiResponse): Promise<void> {
-  const envState = getEnvAdminCodeState();
-  const source = authState.claimedAdminCodeRecord
-    ? 'claimed'
-    : envState.hasRawEnv
-    ? 'env'
-    : 'none';
-  sendJson(res, 200, {
-    configured: isAdminCodeConfigured(),
-    source,
-    envFormatValid: envState.envFormatValid,
-  });
-}
-
-export async function handleSetupAdminCode(req: ApiRequest, res: ApiResponse): Promise<void> {
-  const verifiedUser = await verifyFirebaseBearerToken(req);
-  if (!verifiedUser || !hasVerifiedAdminSession(req, verifiedUser)) {
-    sendJson(res, 403, {
-      ok: false,
-      error: 'Only an active verified admin can configure or update the admin access code.',
-    });
-    return;
-  }
-
-  const body = await readJsonBody<{ code?: unknown }>(req);
-  const rawCode = typeof body.code === 'string' ? body.code.replace(/\s+/g, '').trim() : '';
-  if (!/^\d{6}$/.test(rawCode)) {
-    sendJson(res, 400, {
-      ok: false,
-      error: 'Admin access code must be an exact 6-digit number.',
-    });
-    return;
-  }
-
-  const salt = crypto.randomBytes(16).toString('hex');
-  const hash = crypto.scryptSync(rawCode, salt, 64);
-  authState.claimedAdminCodeRecord = { salt, hash };
-  authState.adminCodeRateLimits.clear();
-  authState.verifiedAdminUids.add(verifiedUser.uid);
-  setAdminSessionCookie(req, res, verifiedUser.uid);
-  sendJson(res, 200, { ok: true, configured: true, source: 'claimed' });
-}
-
-export async function handleCheckAdminCode(req: ApiRequest, res: ApiResponse): Promise<void> {
-  const ipKey = `ip:${getClientIp(req)}`;
-  const lockedSec = checkRateLimitLocked(ipKey);
-  if (lockedSec !== null) {
-    sendJson(res, 429, {
-      ok: false,
-      code: 'RATE_LIMITED',
-      error: `Too many invalid admin code attempts. Try again in ${Math.ceil(lockedSec / 60)} minute(s).`,
-    });
-    return;
-  }
-
-  const envState = getEnvAdminCodeState();
-  if (!authState.claimedAdminCodeRecord && envState.hasRawEnv && !envState.envFormatValid) {
-    sendJson(res, 503, {
-      ok: false,
-      code: 'ADMIN_CODE_INVALID_CONFIG',
-      error: 'The configured 6-digit admin access code format is invalid. Set a 6-digit code in Admin Panel.',
-    });
-    return;
-  }
-
-  if (!isAdminCodeConfigured()) {
-    sendJson(res, 503, {
-      ok: false,
-      code: 'ADMIN_CODE_NOT_CONFIGURED',
-      error:
-        'Admin access code is not configured yet. Sign in to Admin Panel to set the 6-digit Admin Access Code (or clear the Admin Code box to register as a customer).',
-    });
-    return;
-  }
-
-  const body = await readJsonBody<{ code?: unknown }>(req);
-  const rawCode = typeof body.code === 'string' ? body.code.replace(/\s+/g, '').trim() : '';
-  if (!/^\d{6}$/.test(rawCode)) {
-    sendJson(res, 400, {
-      ok: false,
-      code: 'INVALID_ADMIN_CODE',
-      error: 'Admin access code must be 6 digits (or leave it empty for a customer account).',
-    });
-    return;
-  }
-
-  if (!verifySubmittedAdminCode(rawCode)) {
-    const lockSeconds = recordAdminCodeFailure(ipKey);
-    sendJson(res, lockSeconds ? 429 : 400, {
-      ok: false,
-      code: lockSeconds ? 'RATE_LIMITED' : 'INVALID_ADMIN_CODE',
-      error: lockSeconds
-        ? 'Too many incorrect admin code attempts. Please try again in 15 minutes or leave the field blank.'
-        : 'Invalid 6-digit admin access code. Clear the Admin Code field to create a customer account.',
-    });
-    return;
-  }
-
-  clearAdminCodeFailures(ipKey);
-  sendJson(res, 200, { ok: true });
-}
-
-export async function handleClaimAdmin(req: ApiRequest, res: ApiResponse): Promise<void> {
+export async function handleAdminSessionGet(req: ApiRequest, res: ApiResponse): Promise<void> {
   const verifiedUser = await verifyFirebaseBearerToken(req);
   if (!verifiedUser) {
-    sendJson(res, 401, {
-      ok: false,
-      error: 'Authentication required to claim admin access.',
-    });
+    sendJson(res, 401, { ok: false, isAdmin: false, error: 'Authentication required.' });
     return;
   }
-
-  const limitKey = `uid:${verifiedUser.uid}`;
-  const lockedSec = checkRateLimitLocked(limitKey);
-  if (lockedSec !== null) {
-    sendJson(res, 429, {
-      ok: false,
-      code: 'RATE_LIMITED',
-      error: `Too many invalid attempts. Try again in ${Math.ceil(lockedSec / 60)} minute(s).`,
-    });
-    return;
-  }
-
-  const envState = getEnvAdminCodeState();
-  if (!authState.claimedAdminCodeRecord && envState.hasRawEnv && !envState.envFormatValid) {
-    sendJson(res, 503, {
-      ok: false,
-      code: 'ADMIN_CODE_INVALID_CONFIG',
-      error: 'The configured 6-digit admin access code format is invalid. Set a 6-digit code in Admin Panel.',
-    });
-    return;
-  }
-
-  if (!isAdminCodeConfigured()) {
-    sendJson(res, 503, {
-      ok: false,
-      code: 'ADMIN_CODE_NOT_CONFIGURED',
-      error: 'Admin access code has not been set yet. Sign in to Admin Panel to set your 6-digit code.',
-    });
-    return;
-  }
-
-  const body = await readJsonBody<{ code?: unknown }>(req);
-  const rawCode = typeof body.code === 'string' ? body.code.replace(/\s+/g, '').trim() : '';
-  if (!/^\d{6}$/.test(rawCode) || !verifySubmittedAdminCode(rawCode)) {
-    const lockSeconds = recordAdminCodeFailure(limitKey);
-    sendJson(res, lockSeconds ? 429 : 403, {
-      ok: false,
-      code: lockSeconds ? 'RATE_LIMITED' : 'INVALID_ADMIN_CODE',
-      error: lockSeconds
-        ? 'Too many invalid attempts. Try again in 15 minute(s).'
-        : 'Invalid 6-digit admin access code.',
-    });
-    return;
-  }
-
-  clearAdminCodeFailures(limitKey);
-  authState.verifiedAdminUids.add(verifiedUser.uid);
-  setAdminSessionCookie(req, res, verifiedUser.uid);
+  const isAllowed =
+    verifiedUser.emailVerified && isAuthorizedAdminEmailAddress(verifiedUser.email);
   sendJson(res, 200, {
     ok: true,
-    uid: verifiedUser.uid,
-    isAdmin: true,
+    isAdmin: isAllowed,
   });
 }
 
-export async function handleAdminSession(req: ApiRequest, res: ApiResponse): Promise<void> {
-  if (req.method === 'DELETE') {
-    const verifiedUser = await verifyFirebaseBearerToken(req);
-    if (verifiedUser) {
-      authState.verifiedAdminUids.delete(verifiedUser.uid);
-    }
-    clearAdminSessionCookie(req, res);
-    sendJson(res, 200, { ok: true, isAdmin: false });
-    return;
-  }
-
-  const verifiedUser = await verifyFirebaseBearerToken(req);
-  if (!verifiedUser) {
-    sendJson(res, 401, { ok: false, isAdmin: false });
-    return;
-  }
-  sendJson(res, 200, {
-    ok: true,
-    isAdmin: hasVerifiedAdminSession(req, verifiedUser),
-  });
+export async function handleAdminSessionDelete(_req: ApiRequest, res: ApiResponse): Promise<void> {
+  sendJson(res, 200, { ok: true, isAdmin: false });
 }

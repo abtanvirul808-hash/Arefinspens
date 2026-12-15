@@ -241,7 +241,7 @@ service cloud.firestore {
       data.updatedAt is timestamp;
     }
 
-    // Storefront products: public read, admin-full write, verified-customer atomic stock deduction on checkout
+    // Storefront products: public read, admin-full write, signed-in customer atomic stock deduction on checkout
     match /products/{productId} {
       allow get, list: if true;
       allow create: if isValidId(productId) &&
@@ -288,7 +288,7 @@ service cloud.firestore {
       );
     }
 
-    // Customer orders (contains PII): strictly isolated to verified owner (matching uid or sign-in email) or verified admin
+    // Customer orders (contains PII): strictly isolated to email-verified owner (matching uid or sign-in email) or verified admin
     match /orders/{orderId} {
       allow get: if isValidId(orderId) && (
         isAdmin() ||
@@ -336,6 +336,8 @@ service cloud.firestore {
         isValidUserProfile(incoming()) &&
         incoming().uid == uid &&
         incoming().email.lower() == request.auth.token.email.lower() &&
+        !('emailOtpVerified' in incoming()) &&
+        !('emailOtpVerifiedAt' in incoming()) &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time;
       allow update: if isVerified() &&
@@ -347,6 +349,7 @@ service cloud.firestore {
         incoming().authProvider == existing().authProvider &&
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time &&
+        !incoming().diff(existing()).affectedKeys().hasAny(['emailOtpVerified', 'emailOtpVerifiedAt']) &&
         (!('username' in existing()) || incoming().username == existing().username);
       allow delete: if isValidId(uid) && (
         isAdmin() ||
@@ -555,6 +558,11 @@ service cloud.firestore {
         incoming().updatedAt == request.time &&
         request.time <= existing().createdAt + duration.value(5, 'm');
       allow delete: if false;
+    }
+
+    // Server-only 6-digit email OTP verification challenges (Admin SDK only; all client access denied)
+    match /emailVerificationOtps/{uid} {
+      allow read, write: if false;
     }
 
     // Legacy admin allowlist disabled (all existing admin grants revoked)

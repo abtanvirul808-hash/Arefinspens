@@ -132,7 +132,6 @@ export const AuthActionScreen: React.FC = () => {
     activeAuthAction,
     dismissAuthAction,
     openForgotPasswordFlow,
-    refreshFirebaseEmailVerification,
     setIsAuthModalOpen,
     showToast,
   } = useStore();
@@ -333,7 +332,10 @@ export const AuthActionScreen: React.FC = () => {
       if (activeAuthAction.tokenId) {
         await consumeAuthActionToken(activeAuthAction.tokenId);
       }
-      await refreshFirebaseEmailVerification({ silent: true });
+      if (auth.currentUser) {
+        await auth.currentUser.reload().catch(() => {});
+        await auth.currentUser.getIdToken(true).catch(() => {});
+      }
       setStage('success-verify');
       showToast('Email verified! This verification link is now expired.');
     } catch (err) {

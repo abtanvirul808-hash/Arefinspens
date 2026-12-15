@@ -85,7 +85,7 @@
     },
     "Order": {
       "title": "Order",
-      "description": "An authenticated customer Cash on Delivery order record visible strictly to the placing user (matching uid or verified sign-in email) and verified admins in the Admin Panel.",
+      "description": "An authenticated customer Cash on Delivery order record visible strictly to the placing user (matching uid or sign-in email) and verified admins in the Admin Panel.",
       "type": "object",
       "properties": {
         "orderId": { "type": "string", "minLength": 2, "maxLength": 32, "pattern": "^#[0-9]+$" },
@@ -268,6 +268,39 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "type", "expiresAtMs", "consumed", "createdAt", "updatedAt"]
+    },
+    "EmailVerificationOtp": {
+      "title": "EmailVerificationOtp",
+      "description": "Server-only hashed 6-digit email verification OTP challenge managed exclusively by Firebase Admin SDK (client read/write denied).",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "minLength": 3, "maxLength": 200 },
+        "otpHash": { "type": "string", "maxLength": 256 },
+        "salt": { "type": "string", "maxLength": 128 },
+        "expiresAtMs": { "type": "integer" },
+        "resendAvailableAtMs": { "type": "integer" },
+        "attempts": { "type": "integer", "minimum": 0, "maximum": 10 },
+        "maxAttempts": { "type": "integer", "minimum": 1, "maximum": 10 },
+        "consumed": { "type": "boolean" },
+        "invalidated": { "type": "boolean" },
+        "createdAtMs": { "type": "integer" },
+        "updatedAtMs": { "type": "integer" }
+      },
+      "required": [
+        "uid",
+        "email",
+        "otpHash",
+        "salt",
+        "expiresAtMs",
+        "resendAvailableAtMs",
+        "attempts",
+        "maxAttempts",
+        "consumed",
+        "invalidated",
+        "createdAtMs",
+        "updatedAtMs"
+      ]
     }
   },
   "firestore": {
@@ -281,7 +314,7 @@
     },
     "/orders/{orderId}": {
       "schema": { "$ref": "#/entities/Order" },
-      "description": "Customer orders isolated strictly to the placing user (userId == auth.uid or verified userEmail == auth.token.email) and verified admins."
+      "description": "Customer orders isolated strictly to the placing user (userId == auth.uid or userEmail == auth.token.email) and verified admins."
     },
     "/users/{uid}": {
       "schema": { "$ref": "#/entities/UserProfile" },
@@ -302,6 +335,10 @@
     "/authActionLinks/{tokenId}": {
       "schema": { "$ref": "#/entities/AuthActionLink" },
       "description": "Non-PII, direct-get-only action link tracking records enforcing a strict 5-minute validity window and immediate single-use expiry after email verification or password reset."
+    },
+    "/emailVerificationOtps/{uid}": {
+      "schema": { "$ref": "#/entities/EmailVerificationOtp" },
+      "description": "Server-only scrypt-hashed 6-digit email OTP verification records with 5-minute expiration, 60s resend cooldown, and max-attempt lockout."
     }
   }
 }

@@ -1,0 +1,43 @@
+{
+	"appId": "com.arefinmart.app",
+	"appName": "Arefin Mart",
+	"webDir": "dist",
+	"backgroundColor": "#050505",
+	"server": {
+		"url": "https://arefinmart.vercel.app",
+		"androidScheme": "https",
+		"errorPath": "offline.html",
+		"allowNavigation": [
+			"arefinmart.vercel.app",
+			"*.vercel.app",
+			"arefin-mart.firebaseapp.com",
+			"*.firebaseapp.com",
+			"accounts.google.com",
+			"*.google.com",
+			"*.googleusercontent.com",
+			"apis.google.com"
+		]
+	},
+	"plugins": {
+		"SplashScreen": {
+			"launchShowDuration": 1500,
+			"launchAutoHide": true,
+			"backgroundColor": "#050505",
+			"androidSplashResourceName": "splash",
+			"androidScaleType": "CENTER_CROP",
+			"showSpinner": false,
+			"splashFullScreen": true,
+			"splashImmersive": true
+		},
+		"StatusBar": {
+			"style": "DARK",
+			"backgroundColor": "#050505",
+			"overlaysWebView": false
+		}
+	},
+	"android": {
+		"allowMixedContent": false,
+		"captureInput": true,
+		"webContentsDebuggingEnabled": false
+	}
+}

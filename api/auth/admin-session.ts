@@ -1,14 +1,19 @@
 import {
   type ApiRequest,
   type ApiResponse,
-  handleAdminSession,
+  handleAdminSessionDelete,
+  handleAdminSessionGet,
   sendJson,
 } from '../_lib/auth';
 
 export default async function handler(req: ApiRequest, res: ApiResponse): Promise<void> {
-  if (req.method !== 'GET' && req.method !== 'DELETE') {
-    sendJson(res, 405, { ok: false, error: 'Method not allowed' });
+  if (req.method === 'GET') {
+    await handleAdminSessionGet(req, res);
     return;
   }
-  await handleAdminSession(req, res);
+  if (req.method === 'DELETE') {
+    await handleAdminSessionDelete(req, res);
+    return;
+  }
+  sendJson(res, 405, { ok: false, error: 'Method not allowed' });
 }

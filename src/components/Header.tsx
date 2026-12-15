@@ -359,39 +359,23 @@ export const Header: React.FC = () => {
           <button
             type="button"
             onClick={() => setIsSettingsOpen(!isSettingsOpen)}
-            className={`w-9 h-9 sm:w-10 sm:h-10 rounded-full border bg-[var(--bg-card)] inline-flex items-center justify-center transition-all duration-200 hover:-translate-y-0.5 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
+            className={`relative w-9 h-9 sm:w-10 sm:h-10 rounded-full border bg-[var(--bg-card)] inline-flex items-center justify-center transition-all duration-200 hover:-translate-y-0.5 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
               isSettingsOpen
                 ? 'border-accent text-accent-bright'
                 : 'border-[var(--border-subtle)] text-[var(--text-main)] hover:border-accent hover:text-accent-bright'
             }`}
-            aria-label="Open display and accessibility settings"
+            aria-label="Open display, accessibility, and admin settings"
             aria-expanded={isSettingsOpen}
-            title="Display Settings"
+            title={isAdmin ? 'Settings (Admin Active)' : 'Display & Store Settings'}
           >
             <Settings className="w-[17px] h-[17px] sm:w-[18px] sm:h-[18px] transition-transform duration-300 hover:rotate-45" />
-          </button>
-
-          {/* Admin Portal Icon immediately beside Settings Icon (visible only when signed in as Admin) */}
-          {isAdmin && (
-            <button
-              type="button"
-              onClick={() => setIsAdminModalOpen(true)}
-              className={`relative w-9 h-9 sm:w-10 sm:h-10 rounded-full border bg-[var(--bg-card)] inline-flex items-center justify-center transition-all duration-200 hover:-translate-y-0.5 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
-                isAdminModalOpen || isAdmin
-                  ? 'border-accent text-accent-bright'
-                  : 'border-[var(--border-subtle)] text-[var(--text-main)] hover:border-accent hover:text-accent-bright'
-              }`}
-              aria-label="Open admin order panel"
-              aria-expanded={isAdminModalOpen}
-              title="Admin Order Panel (Signed in)"
-            >
-              <ShieldCheck className="w-[17px] h-[17px] sm:w-[18px] sm:h-[18px]" />
+            {isAdmin && (
               <span
                 className="absolute top-0.5 right-0.5 w-2.5 h-2.5 rounded-full bg-emerald-500 ring-2 ring-[var(--bg-card)]"
                 aria-hidden="true"
               />
-            </button>
-          )}
+            )}
+          </button>
 
           {/* User Profile Icon */}
           <button

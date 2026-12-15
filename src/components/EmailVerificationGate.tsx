@@ -1,12 +1,14 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
+  ArrowRight,
   CheckCircle2,
   Clock,
+  Loader2,
   LogOut,
   Mail,
   RefreshCw,
-  ShieldAlert,
-  Trash2,
+  ShieldCheck,
 } from 'lucide-react';
 import { useStore } from '../context/StoreContext';
 import { formatCountdownMmSs } from '../utils/authActionLinks';
@@ -14,290 +16,516 @@ import { BrandMartLogo } from './BrandIcons';
 
 export const EmailVerificationGate: React.FC = () => {
   const {
-    unverifiedUserEmail,
-    emailVerificationCooldownUntilMs,
-    emailVerificationExpiresAtMs,
-    resendFirebaseVerificationEmail,
-    refreshFirebaseEmailVerification,
-    verifyEmailCode,
+    pendingVerificationEmail,
+    emailOtpExpiresAtMs,
+    emailOtpResendAvailableAtMs,
+    emailOtpAttemptsRemaining,
+    emailOtpInvalidated,
+    emailOtpStatusLoaded,
+    emailOtpLastError,
+    sendEmailVerificationOtp,
+    verifyEmailVerificationOtp,
+    refreshEmailOtpStatus,
+    completeEmailVerificationSuccess,
     logoutDemoUser,
-    cancelEmailVerification,
   } = useStore();
 
-  const [otpCode, setOtpCode] = useState('');
-  const [verifyingOtp, setVerifyingOtp] = useState(false);
-  const [checking, setChecking] = useState(false);
+  const [digits, setDigits] = useState<string[]>(['', '', '', '', '', '']);
+  const [submitting, setSubmitting] = useState(false);
   const [resending, setResending] = useState(false);
-  const [removing, setRemoving] = useState(false);
-  const [cooldownLeft, setCooldownLeft] = useState(0);
-  const [linkRemainingMs, setLinkRemainingMs] = useState<number | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [verifiedDone, setVerifiedDone] = useState(false);
+  const [error, setError] = useState<string | null>(emailOtpLastError);
+  const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
 
-  useEffect(() => {
-    const syncCooldown = () => {
-      const remaining = Math.max(
-        0,
-        Math.ceil((emailVerificationCooldownUntilMs - Date.now()) / 1000)
-      );
-      setCooldownLeft(remaining);
-    };
-    syncCooldown();
-    if (emailVerificationCooldownUntilMs <= Date.now()) return;
-    const timer = window.setInterval(syncCooldown, 500);
-    return () => window.clearInterval(timer);
-  }, [emailVerificationCooldownUntilMs]);
+  const inputRefs = useRef<Array<HTMLInputElement | null>>([]);
+  const autoRequestedRef = useRef<boolean>(false);
 
+  // Sync server-reported send errors (for example during initial registration dispatch)
   useEffect(() => {
-    if (!emailVerificationExpiresAtMs) {
-      setLinkRemainingMs(null);
+    if (emailOtpLastError) {
+      setError(emailOtpLastError);
+    }
+  }, [emailOtpLastError]);
+
+  // Refresh OTP challenge status from server on mount
+  useEffect(() => {
+    void refreshEmailOtpStatus();
+  }, []);
+
+  // Auto-send OTP once when an unverified user lands here with no active OTP and no cooldown
+  useEffect(() => {
+    if (!emailOtpStatusLoaded || autoRequestedRef.current || verifiedDone) return;
+    if (emailOtpLastError) {
+      autoRequestedRef.current = true;
       return;
     }
-    const syncExpiry = () => {
-      setLinkRemainingMs(Math.max(0, emailVerificationExpiresAtMs - Date.now()));
-    };
-    syncExpiry();
-    const timer = window.setInterval(syncExpiry, 500);
-    return () => window.clearInterval(timer);
-  }, [emailVerificationExpiresAtMs]);
+    const now = Date.now();
+    const hasActiveChallenge =
+      emailOtpExpiresAtMs > now &&
+      !emailOtpInvalidated &&
+      emailOtpAttemptsRemaining > 0;
+    const cooldownActive = emailOtpResendAvailableAtMs > now;
 
-  const isLinkExpired = linkRemainingMs !== null && linkRemainingMs <= 0;
-  const cleanOtpDigits = otpCode.replace(/\D/g, '').slice(0, 6);
-
-  const handleSubmitOtp = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (verifyingOtp || checking || resending || removing) return;
-    setError(null);
-    setNotice(null);
-
-    if (cleanOtpDigits.length !== 6) {
-      setError('Please enter the 6-digit verification code from your email.');
-      return;
-    }
-
-    setVerifyingOtp(true);
-    try {
-      const res = await verifyEmailCode(cleanOtpDigits);
-      if (!res.ok) {
-        setError(res.error || 'Could not verify that code. Please check and try again.');
-      }
-    } finally {
-      setVerifyingOtp(false);
-    }
-  };
-
-  const handleCheckVerified = async () => {
-    if (checking || verifyingOtp || resending || removing) return;
-    setError(null);
-    setNotice(null);
-    setChecking(true);
-    try {
-      const res = await refreshFirebaseEmailVerification();
-      if (!res.ok) {
-        setError(
-          isLinkExpired
-            ? 'Your 5-minute verification code/link has expired. Please click "Resend Verification Email" to receive a new email.'
-            : res.error ||
-                'Your email is not verified yet. Enter the 6-digit OTP or click the verification button in your email first.'
+    if (!hasActiveChallenge && !cooldownActive && !emailOtpInvalidated) {
+      autoRequestedRef.current = true;
+      setResending(true);
+      void sendEmailVerificationOtp().then((res) => {
+        setResending(false);
+        if (res.ok && res.emailSent) {
+          setStatusMessage(
+            `A 6-digit verification code has been sent to ${pendingVerificationEmail}.`
+          );
+          setError(null);
+        } else if (!res.ok && res.error) {
+          setError(res.error);
+        }
+      });
+    } else {
+      autoRequestedRef.current = true;
+      if (hasActiveChallenge) {
+        setStatusMessage(
+          `Enter the 6-digit verification code sent to ${pendingVerificationEmail}.`
         );
       }
-    } finally {
-      setChecking(false);
+    }
+  }, [
+    emailOtpStatusLoaded,
+    emailOtpExpiresAtMs,
+    emailOtpResendAvailableAtMs,
+    emailOtpAttemptsRemaining,
+    emailOtpInvalidated,
+    emailOtpLastError,
+    pendingVerificationEmail,
+    verifiedDone,
+  ]);
+
+  // 1-second live countdown ticker for 5-min expiration & 60s resend cooldown
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      setNowMs(Date.now());
+    }, 500);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  // Focus first OTP box on mount
+  useEffect(() => {
+    const t = window.setTimeout(() => {
+      inputRefs.current[0]?.focus();
+    }, 120);
+    return () => window.clearTimeout(t);
+  }, []);
+
+  const expiresRemainingMs = useMemo(
+    () => (emailOtpExpiresAtMs > 0 ? Math.max(0, emailOtpExpiresAtMs - nowMs) : 0),
+    [emailOtpExpiresAtMs, nowMs]
+  );
+
+  const cooldownRemainingSec = useMemo(
+    () =>
+      emailOtpResendAvailableAtMs > nowMs
+        ? Math.max(1, Math.ceil((emailOtpResendAvailableAtMs - nowMs) / 1000))
+        : 0,
+    [emailOtpResendAvailableAtMs, nowMs]
+  );
+
+  const isOtpExpired = emailOtpExpiresAtMs > 0 && expiresRemainingMs <= 0;
+  const isOtpLockedOut = emailOtpInvalidated || emailOtpAttemptsRemaining <= 0;
+  const isUrgentExpiry = expiresRemainingMs > 0 && expiresRemainingMs <= 60_000;
+  const codeValue = digits.join('');
+  const isCodeComplete = /^\d{6}$/.test(codeValue);
+
+  const focusBox = (index: number) => {
+    const clamped = Math.max(0, Math.min(5, index));
+    inputRefs.current[clamped]?.focus();
+    inputRefs.current[clamped]?.select();
+  };
+
+  const applyCodeDigits = (startIndex: number, raw: string) => {
+    const numeric = raw.replace(/\D/g, '');
+    if (!numeric) return;
+
+    setDigits((prev) => {
+      const next = [...prev];
+      let cursor = startIndex;
+      for (const ch of numeric) {
+        if (cursor > 5) break;
+        next[cursor] = ch;
+        cursor += 1;
+      }
+      const nextFocus = Math.min(5, cursor);
+      window.requestAnimationFrame(() => {
+        inputRefs.current[nextFocus]?.focus();
+      });
+      return next;
+    });
+    if (error) setError(null);
+  };
+
+  const handleBoxChange = (index: number, e: React.ChangeEvent<HTMLInputElement>) => {
+    const val = e.target.value;
+    if (!val) {
+      setDigits((prev) => {
+        const next = [...prev];
+        next[index] = '';
+        return next;
+      });
+      return;
+    }
+    applyCodeDigits(index, val);
+  };
+
+  const handleBoxKeyDown = (index: number, e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'Backspace') {
+      e.preventDefault();
+      if (digits[index]) {
+        setDigits((prev) => {
+          const next = [...prev];
+          next[index] = '';
+          return next;
+        });
+      } else if (index > 0) {
+        setDigits((prev) => {
+          const next = [...prev];
+          next[index - 1] = '';
+          return next;
+        });
+        focusBox(index - 1);
+      }
+      if (error) setError(null);
+      return;
+    }
+    if (e.key === 'ArrowLeft' && index > 0) {
+      e.preventDefault();
+      focusBox(index - 1);
+      return;
+    }
+    if (e.key === 'ArrowRight' && index < 5) {
+      e.preventDefault();
+      focusBox(index + 1);
+      return;
+    }
+    if (e.key === 'Enter' && isCodeComplete && !submitting && !isOtpExpired && !isOtpLockedOut) {
+      e.preventDefault();
+      void handleVerifySubmit();
     }
   };
 
-  const handleResend = async () => {
-    if (resending || verifyingOtp || checking || removing || cooldownLeft > 0) return;
+  const handleBoxPaste = (index: number, e: React.ClipboardEvent<HTMLInputElement>) => {
+    const pasted = e.clipboardData.getData('text');
+    const numeric = pasted.replace(/\D/g, '');
+    if (!numeric) return;
+    e.preventDefault();
+    const targetStart = numeric.length >= 6 ? 0 : index;
+    applyCodeDigits(targetStart, numeric);
+  };
+
+  const handleVerifySubmit = async (e?: React.FormEvent) => {
+    e?.preventDefault();
+    if (submitting || verifiedDone) return;
     setError(null);
-    setNotice(null);
+
+    if (!isCodeComplete) {
+      setError('Please enter all 6 digits of your verification code.');
+      const firstEmpty = digits.findIndex((d) => !d);
+      focusBox(firstEmpty === -1 ? 0 : firstEmpty);
+      return;
+    }
+
+    if (isOtpExpired) {
+      setError('This verification code has expired after 5 minutes. Please click Resend Code.');
+      return;
+    }
+
+    if (isOtpLockedOut) {
+      setError('Too many failed attempts. Please request a new 6-digit verification code.');
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      const res = await verifyEmailVerificationOtp(codeValue);
+      if (!res.ok) {
+        setError(res.error || 'Could not verify code. Please check the digits and try again.');
+        if (res.code === 'OTP_INVALID') {
+          setDigits(['', '', '', '', '', '']);
+          window.requestAnimationFrame(() => focusBox(0));
+        }
+        return;
+      }
+      setVerifiedDone(true);
+      setStatusMessage('Email verified! Redirecting to Arefin Mart...');
+      setError(null);
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleResendOtp = async () => {
+    if (resending || cooldownRemainingSec > 0 || submitting) return;
+    setError(null);
     setResending(true);
     try {
-      const res = await resendFirebaseVerificationEmail();
+      const res = await sendEmailVerificationOtp();
       if (!res.ok) {
-        setError(res.error || 'Could not resend verification email right now.');
-      } else {
-        setOtpCode('');
-        setNotice(
-          `A fresh 6-digit verification code and email link have been sent to ${
-            unverifiedUserEmail || 'your email'
-          } (expires in 5 minutes). Please check Inbox and Spam/Junk.`
-        );
+        setError(res.error || 'Could not resend verification code right now.');
+        return;
       }
+      setDigits(['', '', '', '', '', '']);
+      setStatusMessage(
+        `A fresh 6-digit verification code has been sent to ${pendingVerificationEmail}.`
+      );
+      window.requestAnimationFrame(() => focusBox(0));
     } finally {
       setResending(false);
     }
   };
 
-  const handleDeleteUnverified = async () => {
-    if (removing || verifyingOtp || checking || resending) return;
-    setError(null);
-    setNotice(null);
-    setRemoving(true);
-    try {
-      await cancelEmailVerification();
-    } finally {
-      setRemoving(false);
-    }
-  };
-
   return (
     <div
-      className="relative z-10 min-h-[100dvh] flex flex-col items-center justify-center px-4 py-8 sm:py-12"
+      className="relative z-10 min-h-[100dvh] w-full flex flex-col items-center justify-center px-4 py-8 sm:py-12 overflow-hidden"
       role="region"
-      aria-label="Email Verification Required"
+      aria-label="Arefin Mart Email Verification"
     >
-      <div className="w-full max-w-md rounded-2xl sm:rounded-3xl border border-accent/45 bg-white/95 dark:bg-[var(--bg-input)]/95 backdrop-blur-xl shadow-2xl p-6 sm:p-7 space-y-5">
-        <div className="flex items-center justify-between gap-3 pb-4 border-b border-[var(--border-subtle)]">
-          <div className="flex items-center gap-2.5">
-            <BrandMartLogo iconClassName="w-9 h-9" />
-            <span className="font-display text-lg font-bold tracking-tight">
-              <span className="text-[var(--text-main)]">Arefin </span>
-              <span className="text-accent">Mart</span>
-            </span>
-          </div>
-          <span className="px-2.5 py-1 rounded-lg border border-amber-500/45 bg-amber-500/10 text-[11px] font-semibold text-amber-500 inline-flex items-center gap-1">
-            <ShieldAlert className="w-3.5 h-3.5" />
-            <span>Verification Required</span>
-          </span>
-        </div>
+      {/* Subtle studio crimson spotlight */}
+      <div
+        className="pointer-events-none fixed inset-0 z-0"
+        aria-hidden="true"
+        style={{
+          background:
+            'radial-gradient(680px circle at 50% 38%, rgba(255, 20, 40, 0.14), rgba(101, 0, 8, 0.06) 45%, transparent 72%)',
+        }}
+      />
 
-        <div className="flex flex-col items-center text-center space-y-2.5">
-          <div className="w-14 h-14 rounded-2xl border border-accent/45 bg-accent/10 flex items-center justify-center text-accent dark:text-accent-bright shadow-[0_0_24px_-6px_rgba(var(--accent-rgb),0.45)]">
-            <Mail className="w-7 h-7" />
-          </div>
-          <h1 className="font-display text-xl sm:text-2xl font-bold text-[var(--text-main)]">
-            Verify Your Email Address
-          </h1>
-          <p className="text-xs sm:text-sm text-[var(--text-secondary)] leading-relaxed">
-            Enter the 6-digit verification code or click the button in the email sent to{' '}
-            <span className="text-accent dark:text-accent-bright font-semibold break-all">
-              {unverifiedUserEmail}
-            </span>
-            .
-          </p>
-        </div>
-
-        <form onSubmit={(e) => void handleSubmitOtp(e)} className="space-y-3" noValidate>
-          <div>
-            <label
-              htmlFor="gate-email-otp"
-              className="block text-xs font-semibold text-[var(--text-secondary)] mb-1.5"
-            >
-              6-Digit Verification Code
-            </label>
-            <input
-              id="gate-email-otp"
-              type="text"
-              inputMode="numeric"
-              autoComplete="one-time-code"
-              maxLength={6}
-              value={cleanOtpDigits}
-              onChange={(e) => {
-                setOtpCode(e.target.value.replace(/\D/g, '').slice(0, 6));
-                if (error) setError(null);
+      <div className="relative z-10 w-full max-w-md flex flex-col items-center">
+        {/* Top Centered Arefin Mart Brand Lockup */}
+        <div className="flex flex-col items-center text-center mb-5 sm:mb-6">
+          <div className="relative mb-3">
+            <div
+              className="pointer-events-none absolute -inset-3 rounded-2xl blur-xl opacity-55"
+              style={{
+                background:
+                  'radial-gradient(circle, rgba(255, 20, 40, 0.55) 0%, transparent 70%)',
               }}
-              placeholder="000000"
-              className="w-full min-h-[48px] px-4 py-2.5 rounded-xl bg-[var(--bg-card)] dark:bg-[#070304] border border-[var(--border-subtle)] text-center font-mono-num text-xl font-bold tracking-[0.35em] text-[var(--text-main)] focus:outline-none focus:border-accent"
+              aria-hidden="true"
+            />
+            <BrandMartLogo
+              iconClassName="relative w-12 h-11 sm:w-14 sm:h-12 border-[#ff3547]/65 shadow-[0_0_28px_rgba(255,20,40,0.45)]"
             />
           </div>
-
-          <button
-            type="submit"
-            disabled={verifyingOtp || checking || resending || removing || cleanOtpDigits.length !== 6}
-            className="w-full min-h-[46px] py-2.5 px-4 rounded-xl text-sm font-semibold text-[var(--accent-cta-text)] cta-glow-red inline-flex items-center justify-center gap-2 disabled:opacity-60"
-          >
-            <CheckCircle2 className={`w-4 h-4 ${verifyingOtp ? 'animate-pulse' : ''}`} />
-            <span>{verifyingOtp ? 'Verifying Code...' : 'Verify 6-Digit Code'}</span>
-          </button>
-        </form>
-
-        {linkRemainingMs !== null && (
-          <div
-            className={`flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl border text-xs ${
-              isLinkExpired
-                ? 'border-rose-500/40 bg-rose-500/10 text-rose-500'
-                : 'border-amber-500/40 bg-amber-500/10 text-amber-600 dark:text-amber-400'
-            }`}
-          >
-            <span className="inline-flex items-center gap-1.5 font-medium">
-              <Clock className="w-3.5 h-3.5 shrink-0" />
-              <span>
-                {isLinkExpired
-                  ? 'Verification code/link expired (5-minute limit)'
-                  : 'Code & link expire in'}
-              </span>
-            </span>
-            <span className="font-mono-num font-bold">
-              {isLinkExpired ? 'Resend Required' : formatCountdownMmSs(linkRemainingMs)}
-            </span>
-          </div>
-        )}
-
-        {notice && (
-          <p
-            role="status"
-            className="text-xs font-medium text-emerald-500 bg-emerald-500/10 border border-emerald-500/35 rounded-xl px-3.5 py-2.5 leading-relaxed"
-          >
-            {notice}
+          <p className="font-display text-xl sm:text-2xl font-bold tracking-tight text-white">
+            Arefin <span className="text-[#ff3547]">Mart</span>
           </p>
-        )}
-
-        {error && (
-          <p
-            role="alert"
-            className="text-xs font-medium text-rose-500 bg-rose-500/10 border border-rose-500/35 rounded-xl px-3.5 py-2.5 leading-relaxed"
-          >
-            {error}
+          <p className="mt-1 text-xs font-medium tracking-wider text-zinc-400">
+            Account Security &middot; Email Verification
           </p>
-        )}
-
-        <div className="space-y-2.5">
-          <button
-            type="button"
-            onClick={() => void handleCheckVerified()}
-            disabled={checking || verifyingOtp || resending || removing}
-            className="w-full min-h-[44px] py-2.5 px-4 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-card)] hover:border-accent text-xs sm:text-sm font-semibold text-[var(--text-main)] inline-flex items-center justify-center gap-2 transition-colors disabled:opacity-60"
-          >
-            <CheckCircle2 className={`w-4 h-4 ${checking ? 'animate-pulse' : ''}`} />
-            <span>{checking ? 'Checking Verification...' : "I've Verified via Email Link"}</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => void handleResend()}
-            disabled={resending || verifyingOtp || checking || removing || cooldownLeft > 0}
-            className="w-full min-h-[44px] py-2.5 px-4 rounded-xl border border-accent/45 bg-accent/10 text-xs sm:text-sm font-semibold text-accent dark:text-accent-bright hover:bg-accent/20 inline-flex items-center justify-center gap-2 transition-colors disabled:opacity-55 disabled:cursor-not-allowed"
-          >
-            <RefreshCw className={`w-4 h-4 ${resending ? 'animate-spin' : ''}`} />
-            <span>
-              {resending
-                ? 'Sending Verification Email...'
-                : cooldownLeft > 0
-                ? `Resend Verification Email (${cooldownLeft}s)`
-                : 'Resend Verification Email'}
-            </span>
-          </button>
         </div>
 
-        <div className="pt-3 border-t border-[var(--border-subtle)] grid grid-cols-1 sm:grid-cols-2 gap-2">
-          <button
-            type="button"
-            onClick={() => void logoutDemoUser()}
-            disabled={checking || verifyingOtp || resending || removing}
-            className="min-h-[40px] py-2 px-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-card)] hover:border-accent text-xs font-semibold text-[var(--text-main)] inline-flex items-center justify-center gap-1.5 transition-colors disabled:opacity-60"
-          >
-            <LogOut className="w-3.5 h-3.5" />
-            <span>Sign Out</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => void handleDeleteUnverified()}
-            disabled={checking || verifyingOtp || resending || removing}
-            className="min-h-[40px] py-2 px-3 rounded-xl border border-rose-500/35 bg-rose-500/10 hover:bg-rose-500/15 text-xs font-semibold text-rose-500 inline-flex items-center justify-center gap-1.5 transition-colors disabled:opacity-60"
-          >
-            <Trash2 className="w-3.5 h-3.5" />
-            <span>{removing ? 'Removing...' : 'Wrong Email? Cancel'}</span>
-          </button>
+        {/* Centered Obsidian & Crimson Card */}
+        <div className="relative w-full rounded-2xl sm:rounded-3xl border border-[#ff1428]/35 bg-[#0e0607]/95 backdrop-blur-2xl shadow-[0_28px_90px_-24px_rgba(255,20,40,0.42)] overflow-hidden">
+          <div
+            className="h-px w-full"
+            style={{
+              background:
+                'linear-gradient(90deg, transparent 0%, rgba(255, 53, 71, 0.78) 50%, transparent 100%)',
+            }}
+            aria-hidden="true"
+          />
+
+          <div className="p-6 sm:p-8">
+            {verifiedDone ? (
+              <div className="space-y-5 text-center py-2">
+                <div className="w-14 h-14 mx-auto rounded-2xl border border-emerald-500/45 bg-emerald-500/12 flex items-center justify-center text-emerald-400 shadow-[0_0_28px_rgba(16,185,129,0.2)]">
+                  <CheckCircle2 className="w-7 h-7" />
+                </div>
+                <div className="space-y-2">
+                  <h1 className="font-display text-xl sm:text-2xl font-bold text-white">
+                    Email Verified
+                  </h1>
+                  <p className="text-xs sm:text-sm text-zinc-300 leading-relaxed">
+                    <span className="font-semibold text-white break-all">
+                      {pendingVerificationEmail}
+                    </span>{' '}
+                    is now confirmed. Your Arefin Mart account is active.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={completeEmailVerificationSuccess}
+                  className="cta-glow-red w-full min-h-[48px] py-3 px-4 rounded-xl text-sm font-semibold active:scale-[0.985] transition-all inline-flex items-center justify-center gap-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#ff3547]"
+                >
+                  <span>Continue to Arefin Mart</span>
+                  <ArrowRight className="w-4 h-4" />
+                </button>
+              </div>
+            ) : (
+              <form onSubmit={handleVerifySubmit} className="space-y-6" noValidate>
+                <div className="flex flex-col items-center text-center space-y-2">
+                  <div className="w-12 h-12 rounded-2xl border border-[#ff1428]/40 bg-[#ff1428]/10 flex items-center justify-center text-[#ff3547]">
+                    <Mail className="w-5 h-5" />
+                  </div>
+                  <h1 className="font-display text-xl sm:text-2xl font-bold text-white text-balance">
+                    Verify Your Email
+                  </h1>
+                  <p className="text-xs sm:text-sm text-zinc-300 leading-relaxed">
+                    Enter the 6-digit verification code sent to{' '}
+                    <span className="font-semibold text-white break-all">
+                      {pendingVerificationEmail}
+                    </span>
+                  </p>
+                </div>
+
+                {/* Six-Digit OTP Input Boxes */}
+                <div className="space-y-3">
+                  <div
+                    className="grid grid-cols-6 gap-2 sm:gap-2.5"
+                    role="group"
+                    aria-label="6-digit verification code"
+                  >
+                    {digits.map((digit, index) => (
+                      <input
+                        key={index}
+                        ref={(el) => {
+                          inputRefs.current[index] = el;
+                        }}
+                        type="text"
+                        inputMode="numeric"
+                        pattern="[0-9]*"
+                        autoComplete={index === 0 ? 'one-time-code' : 'off'}
+                        aria-label={`Verification digit ${index + 1}`}
+                        maxLength={6}
+                        value={digit}
+                        disabled={submitting}
+                        onChange={(e) => handleBoxChange(index, e)}
+                        onKeyDown={(e) => handleBoxKeyDown(index, e)}
+                        onPaste={(e) => handleBoxPaste(index, e)}
+                        className={`w-full aspect-[5/6] min-h-[48px] sm:min-h-[54px] text-center font-mono-num text-xl sm:text-2xl font-extrabold rounded-xl bg-[#070304] border transition-all focus:outline-none focus:ring-2 ${
+                          error
+                            ? 'border-rose-500/75 text-white focus:border-rose-500 focus:ring-rose-500/25'
+                            : digit
+                            ? 'border-[#ff3547] text-white shadow-[0_0_14px_rgba(255,20,40,0.2)] focus:border-[#ff3547] focus:ring-[#ff1428]/30'
+                            : 'border-zinc-800 text-white focus:border-[#ff3547] focus:ring-[#ff1428]/30'
+                        }`}
+                      />
+                    ))}
+                  </div>
+
+                  {/* Expiration & Attempts Row (Clean unboxed typography) */}
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs pt-0.5">
+                    {emailOtpExpiresAtMs > 0 ? (
+                      <span
+                        className={`inline-flex items-center gap-1.5 font-medium ${
+                          isOtpExpired
+                            ? 'text-rose-400'
+                            : isUrgentExpiry
+                            ? 'text-[#ff3547]'
+                            : 'text-zinc-400'
+                        }`}
+                      >
+                        <Clock className="w-3.5 h-3.5 shrink-0" />
+                        {isOtpExpired ? (
+                          <span>Code expired (5-minute limit)</span>
+                        ) : (
+                          <span>
+                            Expires in{' '}
+                            <strong className="font-mono-num text-white">
+                              {formatCountdownMmSs(expiresRemainingMs)}
+                            </strong>
+                          </span>
+                        )}
+                      </span>
+                    ) : (
+                      <span className="text-zinc-400">5-minute code window</span>
+                    )}
+
+                    <span className="text-zinc-400 font-mono-num">
+                      {emailOtpAttemptsRemaining}/5 tries left
+                    </span>
+                  </div>
+                </div>
+
+                {/* Status / Error Alerts */}
+                {error && (
+                  <div
+                    role="alert"
+                    className="flex items-start gap-2.5 text-xs sm:text-sm font-medium text-rose-300 bg-rose-500/12 border border-rose-500/40 rounded-xl px-3.5 py-2.5"
+                  >
+                    <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
+                    <span className="leading-relaxed">{error}</span>
+                  </div>
+                )}
+
+                {!error && statusMessage && (
+                  <p
+                    role="status"
+                    className="text-xs font-medium text-zinc-300 bg-white/[0.04] border border-white/10 rounded-xl px-3.5 py-2.5 leading-relaxed text-center"
+                  >
+                    {statusMessage}
+                  </p>
+                )}
+
+                {/* Primary Verify Button */}
+                <div className="space-y-2.5">
+                  <button
+                    type="submit"
+                    disabled={submitting || !isCodeComplete || isOtpExpired || isOtpLockedOut}
+                    className="cta-glow-red w-full min-h-[48px] py-3 px-4 rounded-xl text-sm font-semibold active:scale-[0.985] transition-all disabled:opacity-55 inline-flex items-center justify-center gap-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#ff3547] focus-visible:ring-offset-2 focus-visible:ring-offset-[#0e0607]"
+                  >
+                    {submitting ? (
+                      <>
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                        <span>Verifying Code...</span>
+                      </>
+                    ) : (
+                      <>
+                        <ShieldCheck className="w-4 h-4" />
+                        <span>Verify Email Address</span>
+                      </>
+                    )}
+                  </button>
+
+                  {/* Resend OTP with 60-second Cooldown */}
+                  <button
+                    type="button"
+                    onClick={handleResendOtp}
+                    disabled={resending || cooldownRemainingSec > 0 || submitting}
+                    className="w-full min-h-[44px] py-2.5 px-4 rounded-xl border border-zinc-800 bg-[#090405] hover:border-[#ff1428]/55 text-xs sm:text-sm font-semibold text-zinc-200 hover:text-white transition-colors inline-flex items-center justify-center gap-2 disabled:opacity-55 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#ff3547]"
+                  >
+                    {resending ? (
+                      <>
+                        <Loader2 className="w-4 h-4 animate-spin text-[#ff3547]" />
+                        <span>Sending New Code...</span>
+                      </>
+                    ) : cooldownRemainingSec > 0 ? (
+                      <>
+                        <Clock className="w-4 h-4 text-zinc-400" />
+                        <span className="font-mono-num">
+                          Resend Code ({cooldownRemainingSec}s)
+                        </span>
+                      </>
+                    ) : (
+                      <>
+                        <RefreshCw className="w-4 h-4 text-[#ff3547]" />
+                        <span>Resend Verification Code</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+
+                {/* Sign out / Return to Store */}
+                <div className="pt-2 border-t border-white/10 text-center">
+                  <button
+                    type="button"
+                    onClick={() => void logoutDemoUser()}
+                    className="inline-flex items-center gap-1.5 text-xs font-medium text-zinc-400 hover:text-white transition-colors py-1.5 px-3 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#ff3547]"
+                  >
+                    <LogOut className="w-3.5 h-3.5" />
+                    <span>Sign out and use a different account</span>
+                  </button>
+                </div>
+              </form>
+            )}
+          </div>
         </div>
       </div>
     </div>

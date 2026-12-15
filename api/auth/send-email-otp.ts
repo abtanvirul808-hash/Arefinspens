@@ -7,7 +7,8 @@ import {
 
 export default async function handler(req: ApiRequest, res: ApiResponse): Promise<void> {
   if (req.method !== 'POST') {
-    sendJson(res, 405, { ok: false, error: 'Method not allowed' });
+    res.setHeader('Allow', 'POST');
+    sendJson(res, 405, { ok: false, error: 'Method not allowed.' });
     return;
   }
   await handleSendEmailOtp(req, res);

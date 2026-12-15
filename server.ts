@@ -1,17 +1,15 @@
 import 'dotenv/config';
+import { createServer } from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import express from 'express';
 import type { Request, Response } from 'express';
 import {
-  handleAdminCodeStatus,
-  handleAdminSession,
-  handleCheckAdminCode,
-  handleClaimAdmin,
-  handleEmailOtpStatus,
+  handleAdminSessionDelete,
+  handleAdminSessionGet,
+  handleEmailOtpStatusGet,
   handleSendEmailOtp,
   handleSendPasswordReset,
-  handleSetupAdminCode,
   handleVerifyEmailOtp,
 } from './api/_lib/auth';
 
@@ -22,11 +20,12 @@ const PORT = Number(process.env.PORT || 3000);
 
 async function startServer(): Promise<void> {
   const app = express();
+  const httpServer = createServer(app);
   app.set('trust proxy', 1);
   app.use(express.json({ limit: '16kb' }));
 
-  app.get('/api/auth/email-otp-status', async (_req: Request, res: Response) => {
-    await handleEmailOtpStatus(res);
+  app.get('/api/auth/email-otp-status', async (req: Request, res: Response) => {
+    await handleEmailOtpStatusGet(req, res);
   });
 
   app.post('/api/auth/send-email-otp', async (req: Request, res: Response) => {
@@ -41,34 +40,42 @@ async function startServer(): Promise<void> {
     await handleSendPasswordReset(req, res);
   });
 
-  app.get('/api/auth/admin-code-status', async (_req: Request, res: Response) => {
-    await handleAdminCodeStatus(res);
-  });
-
-  app.post('/api/auth/setup-admin-code', async (req: Request, res: Response) => {
-    await handleSetupAdminCode(req, res);
-  });
-
-  app.post('/api/auth/check-admin-code', async (req: Request, res: Response) => {
-    await handleCheckAdminCode(req, res);
-  });
-
-  app.post('/api/auth/claim-admin', async (req: Request, res: Response) => {
-    await handleClaimAdmin(req, res);
-  });
-
   app.get('/api/auth/admin-session', async (req: Request, res: Response) => {
-    await handleAdminSession(req, res);
+    await handleAdminSessionGet(req, res);
   });
 
   app.delete('/api/auth/admin-session', async (req: Request, res: Response) => {
-    await handleAdminSession(req, res);
+    await handleAdminSessionDelete(req, res);
   });
 
   if (process.env.NODE_ENV !== 'production') {
     const { createServer: createViteServer } = await import('vite');
+    const hmrDisabled = process.env.DISABLE_HMR === 'true';
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      plugins: hmrDisabled
+        ? [
+            {
+              name: 'disable-vite-client-hmr-ws',
+              enforce: 'post',
+              transform(code: string, id: string) {
+                if (id.replace(/\\/g, '/').endsWith('vite/dist/client/client.mjs')) {
+                  return {
+                    code: code.replace(
+                      /let wsTransport = createWebSocketModuleRunnerTransport\(\{[\s\S]*?\}\);/,
+                      'let wsTransport = { async connect() {}, async disconnect() {}, send() {} };'
+                    ),
+                    map: null,
+                  };
+                }
+                return null;
+              },
+            },
+          ]
+        : [],
+      server: {
+        middlewareMode: true,
+        ...(hmrDisabled ? { hmr: false, ws: false } : { ws: { server: httpServer } }),
+      },
       appType: 'spa',
     });
     app.use(vite.middlewares);
@@ -80,7 +87,7 @@ async function startServer(): Promise<void> {
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
+  httpServer.listen(PORT, '0.0.0.0', () => {
     console.log(`Server listening on http://localhost:${PORT}`);
   });
 }
