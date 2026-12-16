@@ -694,6 +694,7 @@ export const AuthModal: React.FC = () => {
     authModalRequestedMode,
     clearAuthModalRequestedMode,
     sendPasswordReset,
+    registrationFormResetNonce,
     wishlist,
     orders,
     navigate,
@@ -782,6 +783,23 @@ export const AuthModal: React.FC = () => {
       clearAuthModalRequestedMode();
     }
   }, [isAuthModalOpen, authModalRequestedMode, clearAuthModalRequestedMode]);
+
+  useEffect(() => {
+    if (registrationFormResetNonce <= 0) return;
+    setFirstName('');
+    setLastName('');
+    setUsername('');
+    setEmail('');
+    setPhone('');
+    setStudentClass('5');
+    setRegisterPassword('');
+    setConfirmPassword('');
+    setShowRegisterPassword(false);
+    setShowConfirmPassword(false);
+    setUsernameExistsNotice(null);
+    setAccountConflict(null);
+    setError('');
+  }, [registrationFormResetNonce]);
 
   if (!isAuthModalOpen) return null;
 

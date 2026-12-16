@@ -1,19 +1,22 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
-import type { IncomingMessage, ServerResponse } from 'node:http';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { FieldValue } from 'firebase-admin/firestore';
 import nodemailer from 'nodemailer';
 import {
   buildEmailVerificationOtpTemplate,
   buildPasswordResetTemplate,
   EMAIL_LOGO_CID,
-} from './emailTemplates.ts';
+} from './emailTemplates.js';
 import {
   getFirebaseAdminAuth,
   getFirebaseAdminFirestore,
   isAdminSdkPermissionOrCredentialError,
-} from './firebaseAdmin.ts';
+} from './firebaseAdmin.js';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
 
 export const RESET_LINK_TTL_MS = 5 * 60 * 1000;
 export const RESET_RESEND_COOLDOWN_MS = 60 * 1000;
@@ -25,63 +28,26 @@ export const EMAIL_OTP_COLLECTION = 'emailVerificationOtps';
 
 export const ADMIN_ALLOWED_EMAILS = ['arefinmart1@gmail.com'];
 
-export interface ApiRequest extends IncomingMessage {
-  body?: unknown;
-  ip?: string;
-}
+const globalForAuth = globalThis;
 
-export type ApiResponse = ServerResponse<IncomingMessage>;
-
-export interface VerifiedFirebaseUser {
-  uid: string;
-  email: string;
-  emailVerified: boolean;
-  displayName?: string;
-}
-
-interface EmailOtpChallengeRecord {
-  uid: string;
-  email: string;
-  otpHash: string;
-  salt: string;
-  expiresAtMs: number;
-  resendAvailableAtMs: number;
-  attempts: number;
-  maxAttempts: number;
-  consumed: boolean;
-  invalidated: boolean;
-  createdAtMs: number;
-  updatedAtMs: number;
-}
-
-interface SharedAuthMemoryState {
-  passwordResetCooldowns: Map<string, number>;
-  emailOtpChallenges: Map<string, EmailOtpChallengeRecord>;
-  emailOtpIpCooldowns: Map<string, number>;
-}
-
-const globalForAuth = globalThis as typeof globalThis & {
-  __arefinMartAuthState?: SharedAuthMemoryState;
-};
-
-const authState: SharedAuthMemoryState =
+const authState =
   globalForAuth.__arefinMartAuthState ||
   (globalForAuth.__arefinMartAuthState = {
-    passwordResetCooldowns: new Map<string, number>(),
-    emailOtpChallenges: new Map<string, EmailOtpChallengeRecord>(),
-    emailOtpIpCooldowns: new Map<string, number>(),
+    passwordResetCooldowns: new Map(),
+    emailOtpChallenges: new Map(),
+    emailOtpIpCooldowns: new Map(),
   });
 if (!authState.passwordResetCooldowns) {
-  authState.passwordResetCooldowns = new Map<string, number>();
+  authState.passwordResetCooldowns = new Map();
 }
 if (!authState.emailOtpChallenges) {
-  authState.emailOtpChallenges = new Map<string, EmailOtpChallengeRecord>();
+  authState.emailOtpChallenges = new Map();
 }
 if (!authState.emailOtpIpCooldowns) {
-  authState.emailOtpIpCooldowns = new Map<string, number>();
+  authState.emailOtpIpCooldowns = new Map();
 }
 
-function cleanEnvSecret(value?: string): string {
+function cleanEnvSecret(value) {
   let cleaned = typeof value === 'string' ? value.trim() : '';
   while (
     cleaned.length >= 2 &&
@@ -93,13 +59,14 @@ function cleanEnvSecret(value?: string): string {
   return cleaned;
 }
 
-export function readFirebaseApiKey(): string {
+export function readFirebaseApiKey() {
   const envKey =
     cleanEnvSecret(process.env.FIREBASE_API_KEY) ||
     cleanEnvSecret(process.env.VITE_FIREBASE_API_KEY);
   if (envKey) return envKey;
 
   const candidates = [
+    path.resolve(__dirname, '../../firebase-applet-config.json'),
     path.resolve(process.cwd(), 'firebase-applet-config.json'),
     path.resolve(process.cwd(), '../firebase-applet-config.json'),
     path.resolve(process.cwd(), '../../firebase-applet-config.json'),
@@ -108,8 +75,8 @@ export function readFirebaseApiKey(): string {
     try {
       if (!fs.existsSync(filePath)) continue;
       const raw = fs.readFileSync(filePath, 'utf8');
-      const parsed = JSON.parse(raw) as { apiKey?: string };
-      if (typeof parsed.apiKey === 'string' && parsed.apiKey.trim()) {
+      const parsed = JSON.parse(raw);
+      if (typeof parsed?.apiKey === 'string' && parsed.apiKey.trim()) {
         return parsed.apiKey.trim();
       }
     } catch {
@@ -119,43 +86,44 @@ export function readFirebaseApiKey(): string {
   return '';
 }
 
-export function sendJson(res: ApiResponse, statusCode: number, payload: unknown): void {
+export function sendJson(res, statusCode, payload) {
+  if (res.writableEnded) return;
   res.statusCode = statusCode;
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
   res.setHeader('Cache-Control', 'no-store');
   res.end(JSON.stringify(payload));
 }
 
-export async function readJsonBody<T extends Record<string, unknown>>(req: ApiRequest): Promise<T> {
+export async function readJsonBody(req) {
   if (req.body && typeof req.body === 'object' && !Buffer.isBuffer(req.body)) {
-    return req.body as T;
+    return req.body;
   }
   if (typeof req.body === 'string') {
     try {
-      return JSON.parse(req.body) as T;
+      return JSON.parse(req.body);
     } catch {
-      return {} as T;
+      return {};
     }
   }
 
-  return await new Promise<T>((resolve) => {
-    const chunks: Buffer[] = [];
+  return await new Promise((resolve) => {
+    const chunks = [];
     let totalBytes = 0;
     const maxBytes = 16 * 1024;
     let settled = false;
 
-    const finish = (val: T) => {
+    const finish = (val) => {
       if (!settled) {
         settled = true;
         resolve(val);
       }
     };
 
-    req.on('data', (chunk: Buffer | string) => {
+    req.on('data', (chunk) => {
       const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
       totalBytes += buf.length;
       if (totalBytes > maxBytes) {
-        finish({} as T);
+        finish({});
         return;
       }
       chunks.push(buf);
@@ -163,20 +131,20 @@ export async function readJsonBody<T extends Record<string, unknown>>(req: ApiRe
     req.on('end', () => {
       const raw = Buffer.concat(chunks).toString('utf8').trim();
       if (!raw) {
-        finish({} as T);
+        finish({});
         return;
       }
       try {
-        finish(JSON.parse(raw) as T);
+        finish(JSON.parse(raw));
       } catch {
-        finish({} as T);
+        finish({});
       }
     });
-    req.on('error', () => finish({} as T));
+    req.on('error', () => finish({}));
   });
 }
 
-export function getClientIp(req: ApiRequest): string {
+export function getClientIp(req) {
   if (typeof req.ip === 'string' && req.ip) return req.ip;
   const fwd = req.headers['x-forwarded-for'];
   if (typeof fwd === 'string' && fwd.trim()) {
@@ -188,10 +156,7 @@ export function getClientIp(req: ApiRequest): string {
   return req.socket?.remoteAddress || 'unknown';
 }
 
-export function getEmailTransportStatus(): {
-  configured: boolean;
-  provider: 'smtp' | 'resend' | null;
-} {
+export function getEmailTransportStatus() {
   const smtpUser = cleanEnvSecret(process.env.SMTP_USER);
   const smtpPass = cleanEnvSecret(process.env.SMTP_PASS);
   if (smtpUser && smtpPass) {
@@ -203,7 +168,7 @@ export function getEmailTransportStatus(): {
   return { configured: false, provider: null };
 }
 
-function sanitizeOriginCandidate(raw?: string | null): string | null {
+function sanitizeOriginCandidate(raw) {
   if (!raw || typeof raw !== 'string') return null;
   const trimmed = raw.trim();
   if (!trimmed) return null;
@@ -218,7 +183,7 @@ function sanitizeOriginCandidate(raw?: string | null): string | null {
   }
 }
 
-export function resolveAppBaseUrl(req: ApiRequest): string {
+export function resolveAppBaseUrl(req) {
   const envAppUrl = sanitizeOriginCandidate(cleanEnvSecret(process.env.APP_URL));
 
   const originHeader = Array.isArray(req.headers.origin)
@@ -250,7 +215,7 @@ export function resolveAppBaseUrl(req: ApiRequest): string {
   return envAppUrl || 'https://arefinmart.vercel.app';
 }
 
-export async function verifyFirebaseBearerToken(req: ApiRequest): Promise<VerifiedFirebaseUser | null> {
+export async function verifyFirebaseBearerToken(req) {
   const authHeader = req.headers.authorization;
   if (!authHeader || !authHeader.startsWith('Bearer ')) {
     return null;
@@ -274,7 +239,7 @@ export async function verifyFirebaseBearerToken(req: ApiRequest): Promise<Verifi
   } catch (adminErr) {
     const adminCode =
       typeof adminErr === 'object' && adminErr !== null && 'code' in adminErr
-        ? String((adminErr as { code?: unknown }).code || '').toLowerCase()
+        ? String(adminErr.code || '').toLowerCase()
         : '';
     if (
       adminCode.includes('id-token-expired') ||
@@ -304,16 +269,8 @@ export async function verifyFirebaseBearerToken(req: ApiRequest): Promise<Verifi
     if (!resp.ok) {
       return null;
     }
-    const data = (await resp.json()) as {
-      users?: Array<{
-        localId?: string;
-        email?: string;
-        emailVerified?: boolean;
-        displayName?: string;
-        disabled?: boolean;
-      }>;
-    };
-    const user = data.users?.[0];
+    const data = await resp.json();
+    const user = data?.users?.[0];
     if (!user?.localId || !user.email || user.disabled) {
       return null;
     }
@@ -328,8 +285,9 @@ export async function verifyFirebaseBearerToken(req: ApiRequest): Promise<Verifi
   }
 }
 
-function resolveRedEmailLogoPath(): string | null {
+function resolveRedEmailLogoPath() {
   const candidates = [
+    path.resolve(__dirname, '../../public/assets/aistudio/Red_Pen_Nib_and_Cube_Emblem.png'),
     path.resolve(process.cwd(), 'public/assets/aistudio/Red_Pen_Nib_and_Cube_Emblem.png'),
     path.resolve(process.cwd(), '../public/assets/aistudio/Red_Pen_Nib_and_Cube_Emblem.png'),
     path.resolve(process.cwd(), 'dist/assets/aistudio/Red_Pen_Nib_and_Cube_Emblem.png'),
@@ -346,13 +304,7 @@ function resolveRedEmailLogoPath(): string | null {
   return null;
 }
 
-async function sendTransactionalEmail(params: {
-  toEmail: string;
-  subject: string;
-  text: string;
-  html: string;
-  logoPath?: string | null;
-}): Promise<void> {
+async function sendTransactionalEmail(params) {
   const { toEmail, subject, text, html, logoPath } = params;
 
   const rawSmtpUser = cleanEnvSecret(process.env.SMTP_USER);
@@ -431,18 +383,13 @@ async function sendTransactionalEmail(params: {
   throw new Error('EMAIL_TRANSPORT_NOT_CONFIGURED');
 }
 
-function hashEmailOtp(uid: string, email: string, otp: string, salt: string): string {
+function hashEmailOtp(uid, email, otp, salt) {
   return crypto
     .scryptSync(`${uid}:${email.trim().toLowerCase()}:${otp}`, salt, 32)
     .toString('hex');
 }
 
-function constantTimeOtpMatches(params: {
-  uid: string;
-  email: string;
-  candidateOtp: string;
-  record: EmailOtpChallengeRecord;
-}): boolean {
+function constantTimeOtpMatches(params) {
   if (!params.record.otpHash || !params.record.salt) {
     return false;
   }
@@ -460,7 +407,7 @@ function constantTimeOtpMatches(params: {
   return crypto.timingSafeEqual(expectedBuf, candidateBuf);
 }
 
-async function loadOtpChallenge(uid: string): Promise<EmailOtpChallengeRecord | null> {
+async function loadOtpChallenge(uid) {
   try {
     const snap = await getFirebaseAdminFirestore()
       .collection(EMAIL_OTP_COLLECTION)
@@ -469,7 +416,7 @@ async function loadOtpChallenge(uid: string): Promise<EmailOtpChallengeRecord | 
     if (!snap.exists) {
       return authState.emailOtpChallenges.get(uid) || null;
     }
-    return snap.data() as EmailOtpChallengeRecord;
+    return snap.data();
   } catch (err) {
     if (isAdminSdkPermissionOrCredentialError(err)) {
       return authState.emailOtpChallenges.get(uid) || null;
@@ -478,7 +425,7 @@ async function loadOtpChallenge(uid: string): Promise<EmailOtpChallengeRecord | 
   }
 }
 
-async function saveOtpChallenge(record: EmailOtpChallengeRecord): Promise<void> {
+async function saveOtpChallenge(record) {
   authState.emailOtpChallenges.set(record.uid, record);
   try {
     await getFirebaseAdminFirestore()
@@ -492,7 +439,7 @@ async function saveOtpChallenge(record: EmailOtpChallengeRecord): Promise<void> 
   }
 }
 
-async function clearOtpChallenge(uid: string): Promise<void> {
+async function clearOtpChallenge(uid) {
   authState.emailOtpChallenges.delete(uid);
   try {
     await getFirebaseAdminFirestore()
@@ -504,22 +451,10 @@ async function clearOtpChallenge(uid: string): Promise<void> {
   }
 }
 
-type VerifyOtpTransactionOutcome =
-  | { status: 'missing' }
-  | { status: 'expired'; resendAvailableAtMs: number }
-  | { status: 'attempts_exceeded'; resendAvailableAtMs: number }
-  | { status: 'invalid'; attemptsRemaining: number; resendAvailableAtMs: number }
-  | { status: 'matched'; previousRecord: EmailOtpChallengeRecord };
-
-async function verifyAndConsumeOtpChallenge(params: {
-  uid: string;
-  email: string;
-  otp: string;
-  now: number;
-}): Promise<VerifyOtpTransactionOutcome> {
+async function verifyAndConsumeOtpChallenge(params) {
   const { uid, email, otp, now } = params;
 
-  const evaluateInMemory = (): VerifyOtpTransactionOutcome => {
+  const evaluateInMemory = () => {
     const record = authState.emailOtpChallenges.get(uid);
     if (!record || record.consumed || record.email !== email) {
       return { status: 'missing' };
@@ -573,12 +508,12 @@ async function verifyAndConsumeOtpChallenge(params: {
     const db = getFirebaseAdminFirestore();
     const docRef = db.collection(EMAIL_OTP_COLLECTION).doc(uid);
 
-    const outcome = await db.runTransaction<VerifyOtpTransactionOutcome>(async (tx) => {
+    const outcome = await db.runTransaction(async (tx) => {
       const snap = await tx.get(docRef);
       if (!snap.exists) {
         return { status: 'missing' };
       }
-      const record = snap.data() as EmailOtpChallengeRecord;
+      const record = snap.data();
       if (!record || record.consumed || record.email !== email) {
         return { status: 'missing' };
       }
@@ -598,7 +533,7 @@ async function verifyAndConsumeOtpChallenge(params: {
       if (!constantTimeOtpMatches({ uid, email, candidateOtp: otp, record })) {
         const nextAttempts = record.attempts + 1;
         const exhausted = nextAttempts >= record.maxAttempts;
-        const updatedRecord: EmailOtpChallengeRecord = {
+        const updatedRecord = {
           ...record,
           attempts: nextAttempts,
           invalidated: exhausted,
@@ -622,7 +557,7 @@ async function verifyAndConsumeOtpChallenge(params: {
       }
 
       const snapshotCopy = { ...record };
-      const consumedRecord: EmailOtpChallengeRecord = {
+      const consumedRecord = {
         ...record,
         consumed: true,
         otpHash: '',
@@ -648,7 +583,7 @@ async function verifyAndConsumeOtpChallenge(params: {
   }
 }
 
-export async function handleEmailOtpStatusGet(req: ApiRequest, res: ApiResponse): Promise<void> {
+export async function handleEmailOtpStatusGet(req, res) {
   const verifiedUser = await verifyFirebaseBearerToken(req);
   if (!verifiedUser) {
     sendJson(res, 401, { ok: false, error: 'Authentication required.' });
@@ -709,7 +644,7 @@ export async function handleEmailOtpStatusGet(req: ApiRequest, res: ApiResponse)
   });
 }
 
-export async function handleSendEmailOtp(req: ApiRequest, res: ApiResponse): Promise<void> {
+export async function handleSendEmailOtp(req, res) {
   const transport = getEmailTransportStatus();
   if (!transport.configured) {
     sendJson(res, 503, {
@@ -767,7 +702,7 @@ export async function handleSendEmailOtp(req: ApiRequest, res: ApiResponse): Pro
   const expiresAtMs = now + EMAIL_OTP_TTL_MS;
   const resendAvailableAtMs = now + EMAIL_OTP_RESEND_COOLDOWN_MS;
 
-  const challengeRecord: EmailOtpChallengeRecord = {
+  const challengeRecord = {
     uid: verifiedUser.uid,
     email: verifiedUser.email,
     otpHash,
@@ -800,7 +735,7 @@ export async function handleSendEmailOtp(req: ApiRequest, res: ApiResponse): Pro
         .doc(verifiedUser.uid)
         .get();
       if (userSnap.exists) {
-        const udata = userSnap.data() as Record<string, unknown> | undefined;
+        const udata = userSnap.data();
         const fullName = typeof udata?.fullName === 'string' ? udata.fullName.trim() : '';
         const username = typeof udata?.username === 'string' ? udata.username.trim() : '';
         const firstName = typeof udata?.firstName === 'string' ? udata.firstName.trim() : '';
@@ -828,10 +763,8 @@ export async function handleSendEmailOtp(req: ApiRequest, res: ApiResponse): Pro
           }
         );
         if (lookupResp.ok) {
-          const lookupData = (await lookupResp.json()) as {
-            users?: Array<{ displayName?: string }>;
-          };
-          const freshName = lookupData.users?.[0]?.displayName?.trim();
+          const lookupData = await lookupResp.json();
+          const freshName = lookupData?.users?.[0]?.displayName?.trim();
           if (freshName) recipientGreetingName = freshName;
         }
       } catch {
@@ -881,7 +814,7 @@ export async function handleSendEmailOtp(req: ApiRequest, res: ApiResponse): Pro
     const errMsg = err instanceof Error ? err.message : '';
     const errCode =
       typeof err === 'object' && err !== null && 'code' in err
-        ? String((err as { code?: unknown }).code || '')
+        ? String(err.code || '')
         : '';
     console.error('[auth/send-email-otp] Email delivery failed:', errCode, errMsg);
     const isAuthFailure =
@@ -899,7 +832,7 @@ export async function handleSendEmailOtp(req: ApiRequest, res: ApiResponse): Pro
   }
 }
 
-export async function handleVerifyEmailOtp(req: ApiRequest, res: ApiResponse): Promise<void> {
+export async function handleVerifyEmailOtp(req, res) {
   const verifiedUser = await verifyFirebaseBearerToken(req);
   if (!verifiedUser) {
     sendJson(res, 401, {
@@ -921,8 +854,8 @@ export async function handleVerifyEmailOtp(req: ApiRequest, res: ApiResponse): P
     return;
   }
 
-  const body = await readJsonBody<{ otp?: unknown }>(req);
-  const rawOtp = typeof body.otp === 'string' ? body.otp.replace(/\s+/g, '').trim() : '';
+  const body = await readJsonBody(req);
+  const rawOtp = typeof body?.otp === 'string' ? body.otp.replace(/\s+/g, '').trim() : '';
   if (!/^\d{6}$/.test(rawOtp)) {
     sendJson(res, 400, {
       ok: false,
@@ -933,7 +866,7 @@ export async function handleVerifyEmailOtp(req: ApiRequest, res: ApiResponse): P
   }
 
   const now = Date.now();
-  let outcome: VerifyOtpTransactionOutcome;
+  let outcome;
   try {
     outcome = await verifyAndConsumeOtpChallenge({
       uid: verifiedUser.uid,
@@ -1051,17 +984,63 @@ export async function handleVerifyEmailOtp(req: ApiRequest, res: ApiResponse): P
   });
 }
 
-function isValidActionTokenParam(token?: unknown): token is string {
+export async function handleCancelEmailOtp(req, res) {
+  const verifiedUser = await verifyFirebaseBearerToken(req);
+  if (!verifiedUser) {
+    sendJson(res, 401, { ok: false, error: 'Authentication required.' });
+    return;
+  }
+
+  if (verifiedUser.emailVerified) {
+    sendJson(res, 400, {
+      ok: false,
+      error: 'Verified accounts cannot be removed via OTP cancellation.',
+    });
+    return;
+  }
+
+  await clearOtpChallenge(verifiedUser.uid);
+
+  // Best-effort cleanup of any unverified Firestore profile/username/Auth user if Admin SDK IAM is available
+  try {
+    const db = getFirebaseAdminFirestore();
+    const userRef = db.collection('users').doc(verifiedUser.uid);
+    const userSnap = await userRef.get();
+    if (userSnap.exists) {
+      const uname =
+        typeof userSnap.data()?.username === 'string'
+          ? userSnap.data().username.trim().toLowerCase()
+          : '';
+      if (uname) {
+        const unameRef = db.collection('usernames').doc(uname);
+        const unameSnap = await unameRef.get();
+        if (unameSnap.exists && unameSnap.data()?.uid === verifiedUser.uid) {
+          await unameRef.delete();
+        }
+      }
+      await userRef.delete();
+    }
+  } catch {
+    // Client-side cleanup handles users/{uid} and usernames/{username} when Admin IAM is unavailable
+  }
+
+  try {
+    await getFirebaseAdminAuth().deleteUser(verifiedUser.uid);
+  } catch {
+    // Client-side deleteUser(targetUser) handles Auth deletion when Admin IAM is unavailable
+  }
+
+  sendJson(res, 200, {
+    ok: true,
+    cancelled: true,
+  });
+}
+
+function isValidActionTokenParam(token) {
   return typeof token === 'string' && /^[a-zA-Z0-9_-]{16,64}$/.test(token.trim());
 }
 
-function buildCustomActionUrl(params: {
-  appBaseUrl: string;
-  mode: 'resetPassword';
-  oobCode: string;
-  actionTokenId?: string | null;
-  expiresAtMs: number;
-}): string {
+function buildCustomActionUrl(params) {
   const url = new URL(params.appBaseUrl);
   url.pathname = '/';
   url.searchParams.set('mode', params.mode);
@@ -1074,7 +1053,7 @@ function buildCustomActionUrl(params: {
   return url.toString();
 }
 
-export async function handleSendPasswordReset(req: ApiRequest, res: ApiResponse): Promise<void> {
+export async function handleSendPasswordReset(req, res) {
   const transport = getEmailTransportStatus();
   if (!transport.configured) {
     sendJson(res, 503, {
@@ -1086,13 +1065,9 @@ export async function handleSendPasswordReset(req: ApiRequest, res: ApiResponse)
     return;
   }
 
-  const body = await readJsonBody<{
-    email?: unknown;
-    actionTokenId?: unknown;
-    actionExpMs?: unknown;
-  }>(req);
+  const body = await readJsonBody(req);
 
-  const rawEmail = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
+  const rawEmail = typeof body?.email === 'string' ? body.email.trim().toLowerCase() : '';
   if (!rawEmail || rawEmail.length > 200 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(rawEmail)) {
     sendJson(res, 400, {
       ok: false,
@@ -1117,11 +1092,11 @@ export async function handleSendPasswordReset(req: ApiRequest, res: ApiResponse)
     return;
   }
 
-  const actionTokenId = isValidActionTokenParam(body.actionTokenId)
+  const actionTokenId = isValidActionTokenParam(body?.actionTokenId)
     ? body.actionTokenId.trim()
     : null;
   const expiresAt =
-    typeof body.actionExpMs === 'number' &&
+    typeof body?.actionExpMs === 'number' &&
     Number.isFinite(body.actionExpMs) &&
     body.actionExpMs > now &&
     body.actionExpMs <= now + RESET_LINK_TTL_MS
@@ -1129,14 +1104,14 @@ export async function handleSendPasswordReset(req: ApiRequest, res: ApiResponse)
       : now + RESET_LINK_TTL_MS;
   const appBaseUrl = resolveAppBaseUrl(req);
 
-  let userRecord: { email?: string; displayName?: string; disabled?: boolean } | null = null;
+  let userRecord = null;
   try {
     const adminAuth = getFirebaseAdminAuth();
     userRecord = await adminAuth.getUserByEmail(rawEmail);
   } catch (lookupErr) {
     const code =
       typeof lookupErr === 'object' && lookupErr !== null && 'code' in lookupErr
-        ? String((lookupErr as { code?: unknown }).code || '').toLowerCase()
+        ? String(lookupErr.code || '').toLowerCase()
         : '';
     if (code.includes('user-not-found')) {
       sendJson(res, 404, {
@@ -1245,7 +1220,7 @@ export async function handleSendPasswordReset(req: ApiRequest, res: ApiResponse)
     const errMsg = err instanceof Error ? err.message : '';
     const errCode =
       typeof err === 'object' && err !== null && 'code' in err
-        ? String((err as { code?: unknown }).code || '')
+        ? String(err.code || '')
         : '';
     console.error('[auth/send-password-reset] Email delivery failed:', errCode, errMsg);
     const isAuthFailure =
@@ -1263,12 +1238,12 @@ export async function handleSendPasswordReset(req: ApiRequest, res: ApiResponse)
   }
 }
 
-function isAuthorizedAdminEmailAddress(email?: string | null): boolean {
+function isAuthorizedAdminEmailAddress(email) {
   if (!email) return false;
   return ADMIN_ALLOWED_EMAILS.includes(email.trim().toLowerCase());
 }
 
-export async function handleAdminSessionGet(req: ApiRequest, res: ApiResponse): Promise<void> {
+export async function handleAdminSessionGet(req, res) {
   const verifiedUser = await verifyFirebaseBearerToken(req);
   if (!verifiedUser) {
     sendJson(res, 401, { ok: false, isAdmin: false, error: 'Authentication required.' });
@@ -1282,6 +1257,6 @@ export async function handleAdminSessionGet(req: ApiRequest, res: ApiResponse): 
   });
 }
 
-export async function handleAdminSessionDelete(_req: ApiRequest, res: ApiResponse): Promise<void> {
+export async function handleAdminSessionDelete(_req, res) {
   sendJson(res, 200, { ok: true, isAdmin: false });
 }

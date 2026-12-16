@@ -1,5 +1,5 @@
-export function escapeEmailHtml(text: string): string {
-  return text
+export function escapeEmailHtml(text) {
+  return String(text || '')
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
@@ -7,7 +7,7 @@ export function escapeEmailHtml(text: string): string {
     .replace(/'/g, '&#39;');
 }
 
-function sanitizeHttpUrl(rawUrl: string, fallback = 'https://arefinmart.vercel.app'): string {
+function sanitizeHttpUrl(rawUrl, fallback = 'https://arefinmart.vercel.app') {
   try {
     const parsed = new URL(rawUrl);
     if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
@@ -19,7 +19,7 @@ function sanitizeHttpUrl(rawUrl: string, fallback = 'https://arefinmart.vercel.a
   return fallback;
 }
 
-function resolvePublicEmailAssetOrigin(appBaseUrl: string): string {
+function resolvePublicEmailAssetOrigin(appBaseUrl) {
   const configuredPublicOrigin = sanitizeHttpUrl(
     process.env.PUBLIC_ASSET_URL || process.env.APP_URL || '',
     ''
@@ -56,15 +56,7 @@ function resolvePublicEmailAssetOrigin(appBaseUrl: string): string {
 
 export const EMAIL_LOGO_CID = 'arefin-mart-logo@arefinmart';
 
-function renderBrandedEmailDocument(params: {
-  preheader: string;
-  badgeText: string;
-  title: string;
-  appBaseUrl: string;
-  bodyHtml: string;
-  supportEmail: string;
-  useCidLogo?: boolean;
-}): string {
+function renderBrandedEmailDocument(params) {
   const safeBaseUrl = sanitizeHttpUrl(params.appBaseUrl);
   const assetOrigin = resolvePublicEmailAssetOrigin(safeBaseUrl);
   const logoSrc = params.useCidLogo
@@ -172,15 +164,7 @@ function renderBrandedEmailDocument(params: {
 </html>`;
 }
 
-export function buildPasswordResetTemplate(params: {
-  recipientName?: string;
-  recipientEmail: string;
-  resetUrl: string;
-  appBaseUrl: string;
-  expiresInMinutes?: number;
-  supportEmail?: string;
-  useCidLogo?: boolean;
-}): { subject: string; text: string; html: string } {
+export function buildPasswordResetTemplate(params) {
   const emailLocalFallback = params.recipientEmail.split('@')[0]?.trim() || 'Valued Customer';
   const name = params.recipientName?.trim() || emailLocalFallback;
   const safeName = escapeEmailHtml(name);
@@ -286,15 +270,7 @@ export function buildPasswordResetTemplate(params: {
   return { subject, text, html };
 }
 
-export function buildEmailVerificationOtpTemplate(params: {
-  recipientName?: string;
-  recipientEmail: string;
-  otpCode: string;
-  appBaseUrl: string;
-  expiresInMinutes?: number;
-  supportEmail?: string;
-  useCidLogo?: boolean;
-}): { subject: string; text: string; html: string } {
+export function buildEmailVerificationOtpTemplate(params) {
   const emailLocalFallback = params.recipientEmail.split('@')[0]?.trim() || 'Customer';
   const name = params.recipientName?.trim() || emailLocalFallback;
   const safeName = escapeEmailHtml(name);
@@ -384,4 +360,3 @@ export function buildEmailVerificationOtpTemplate(params: {
 
   return { subject, text, html };
 }
-

@@ -7,11 +7,12 @@ import type { Request, Response } from 'express';
 import {
   handleAdminSessionDelete,
   handleAdminSessionGet,
+  handleCancelEmailOtp,
   handleEmailOtpStatusGet,
   handleSendEmailOtp,
   handleSendPasswordReset,
   handleVerifyEmailOtp,
-} from './api/_lib/auth.ts';
+} from './api/_lib/auth.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -34,6 +35,10 @@ async function startServer(): Promise<void> {
 
   app.post('/api/auth/verify-email-otp', async (req: Request, res: Response) => {
     await handleVerifyEmailOtp(req, res);
+  });
+
+  app.post('/api/auth/cancel-email-otp', async (req: Request, res: Response) => {
+    await handleCancelEmailOtp(req, res);
   });
 
   app.post('/api/auth/send-password-reset', async (req: Request, res: Response) => {

@@ -27,12 +27,13 @@ export const EmailVerificationGate: React.FC = () => {
     verifyEmailVerificationOtp,
     refreshEmailOtpStatus,
     completeEmailVerificationSuccess,
-    logoutDemoUser,
+    cancelUnverifiedRegistration,
   } = useStore();
 
   const [digits, setDigits] = useState<string[]>(['', '', '', '', '', '']);
   const [submitting, setSubmitting] = useState(false);
   const [resending, setResending] = useState(false);
+  const [cancelling, setCancelling] = useState(false);
   const [verifiedDone, setVerifiedDone] = useState(false);
   const [error, setError] = useState<string | null>(emailOtpLastError);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
@@ -40,6 +41,25 @@ export const EmailVerificationGate: React.FC = () => {
 
   const inputRefs = useRef<Array<HTMLInputElement | null>>([]);
   const autoRequestedRef = useRef<boolean>(false);
+
+  const expiresRemainingMs = useMemo(
+    () => (emailOtpExpiresAtMs > 0 ? Math.max(0, emailOtpExpiresAtMs - nowMs) : 0),
+    [emailOtpExpiresAtMs, nowMs]
+  );
+
+  const cooldownRemainingSec = useMemo(
+    () =>
+      emailOtpResendAvailableAtMs > nowMs
+        ? Math.max(1, Math.ceil((emailOtpResendAvailableAtMs - nowMs) / 1000))
+        : 0,
+    [emailOtpResendAvailableAtMs, nowMs]
+  );
+
+  const isOtpExpired = emailOtpExpiresAtMs > 0 && expiresRemainingMs <= 0;
+  const isOtpLockedOut = emailOtpInvalidated || emailOtpAttemptsRemaining <= 0;
+  const isUrgentExpiry = expiresRemainingMs > 0 && expiresRemainingMs <= 60_000;
+  const codeValue = digits.join('');
+  const isCodeComplete = /^\d{6}$/.test(codeValue);
 
   // Sync server-reported send errors (for example during initial registration dispatch)
   useEffect(() => {
@@ -100,6 +120,22 @@ export const EmailVerificationGate: React.FC = () => {
     verifiedDone,
   ]);
 
+  // Automatically remove unverified account/email/username if all 5 OTP attempts fail
+  useEffect(() => {
+    if (!emailOtpStatusLoaded || !isOtpLockedOut || verifiedDone || cancelling) return;
+    const timer = window.setTimeout(() => {
+      setCancelling(true);
+      void cancelUnverifiedRegistration({
+        reopenRegister: true,
+        message:
+          'Verification failed after maximum attempts — your unverified account, email, and username were deleted.',
+      }).finally(() => {
+        setCancelling(false);
+      });
+    }, 2200);
+    return () => window.clearTimeout(timer);
+  }, [emailOtpStatusLoaded, isOtpLockedOut, verifiedDone, cancelling]);
+
   // 1-second live countdown ticker for 5-min expiration & 60s resend cooldown
   useEffect(() => {
     const timer = window.setInterval(() => {
@@ -115,25 +151,6 @@ export const EmailVerificationGate: React.FC = () => {
     }, 120);
     return () => window.clearTimeout(t);
   }, []);
-
-  const expiresRemainingMs = useMemo(
-    () => (emailOtpExpiresAtMs > 0 ? Math.max(0, emailOtpExpiresAtMs - nowMs) : 0),
-    [emailOtpExpiresAtMs, nowMs]
-  );
-
-  const cooldownRemainingSec = useMemo(
-    () =>
-      emailOtpResendAvailableAtMs > nowMs
-        ? Math.max(1, Math.ceil((emailOtpResendAvailableAtMs - nowMs) / 1000))
-        : 0,
-    [emailOtpResendAvailableAtMs, nowMs]
-  );
-
-  const isOtpExpired = emailOtpExpiresAtMs > 0 && expiresRemainingMs <= 0;
-  const isOtpLockedOut = emailOtpInvalidated || emailOtpAttemptsRemaining <= 0;
-  const isUrgentExpiry = expiresRemainingMs > 0 && expiresRemainingMs <= 60_000;
-  const codeValue = digits.join('');
-  const isCodeComplete = /^\d{6}$/.test(codeValue);
 
   const focusBox = (index: number) => {
     const clamped = Math.max(0, Math.min(5, index));
@@ -278,6 +295,20 @@ export const EmailVerificationGate: React.FC = () => {
       window.requestAnimationFrame(() => focusBox(0));
     } finally {
       setResending(false);
+    }
+  };
+
+  const handleCancelUnverified = async () => {
+    if (cancelling || verifiedDone) return;
+    setCancelling(true);
+    try {
+      await cancelUnverifiedRegistration({
+        reopenRegister: true,
+        message:
+          'Verification cancelled — your email, username, and unverified account were deleted.',
+      });
+    } finally {
+      setCancelling(false);
     }
   };
 
@@ -512,16 +543,29 @@ export const EmailVerificationGate: React.FC = () => {
                   </button>
                 </div>
 
-                {/* Sign out / Return to Store */}
-                <div className="pt-2 border-t border-white/10 text-center">
+                {/* Cancel / Delete Unverified Account & Clear Typed Info */}
+                <div className="pt-2 border-t border-white/10 text-center space-y-1.5">
                   <button
                     type="button"
-                    onClick={() => void logoutDemoUser()}
-                    className="inline-flex items-center gap-1.5 text-xs font-medium text-zinc-400 hover:text-white transition-colors py-1.5 px-3 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#ff3547]"
+                    disabled={cancelling || submitting}
+                    onClick={() => void handleCancelUnverified()}
+                    className="inline-flex items-center gap-1.5 text-xs font-medium text-zinc-400 hover:text-rose-300 transition-colors py-1.5 px-3 rounded-lg disabled:opacity-55 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#ff3547]"
                   >
-                    <LogOut className="w-3.5 h-3.5" />
-                    <span>Sign out and use a different account</span>
+                    {cancelling ? (
+                      <>
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        <span>Deleting unverified signup...</span>
+                      </>
+                    ) : (
+                      <>
+                        <LogOut className="w-3.5 h-3.5" />
+                        <span>Cancel &amp; delete unverified email &amp; username</span>
+                      </>
+                    )}
                   </button>
+                  <p className="text-[11px] text-zinc-500">
+                    Your account is only created after verifying this 6-digit code.
+                  </p>
                 </div>
               </form>
             )}

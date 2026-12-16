@@ -1,4 +1,9 @@
 {
+  "functions": {
+    "api/**/*.js": {
+      "includeFiles": "{firebase-applet-config.json,public/assets/aistudio/Red_Pen_Nib_and_Cube_Emblem.png}"
+    }
+  },
   "rewrites": [
     {
       "source": "/((?!api/).*)",

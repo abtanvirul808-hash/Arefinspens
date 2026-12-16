@@ -1,17 +1,34 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { cert, getApp, getApps, initializeApp, type App } from 'firebase-admin/app';
-import { getAuth, type Auth } from 'firebase-admin/auth';
-import { getFirestore, type Firestore } from 'firebase-admin/firestore';
+import { fileURLToPath } from 'node:url';
+import { cert, getApp, getApps, initializeApp } from 'firebase-admin/app';
+import { getAuth } from 'firebase-admin/auth';
+import { getFirestore } from 'firebase-admin/firestore';
 
-function readFirebaseConfig(): { projectId: string; firestoreDatabaseId: string } {
-  const envProjectId = (process.env.FIREBASE_PROJECT_ID || '').trim();
-  const envDbId = (process.env.FIREBASE_DATABASE_ID || '').trim();
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+function stripWrappingQuotes(value) {
+  let cleaned = typeof value === 'string' ? value.trim() : '';
+  while (
+    cleaned.length >= 2 &&
+    ((cleaned.startsWith('"') && cleaned.endsWith('"')) ||
+      (cleaned.startsWith("'") && cleaned.endsWith("'")))
+  ) {
+    cleaned = cleaned.slice(1, -1).trim();
+  }
+  return cleaned;
+}
+
+function readFirebaseConfig() {
+  const envProjectId = stripWrappingQuotes(process.env.FIREBASE_PROJECT_ID || '');
+  const envDbId = stripWrappingQuotes(process.env.FIREBASE_DATABASE_ID || '');
   if (envProjectId && envDbId) {
     return { projectId: envProjectId, firestoreDatabaseId: envDbId };
   }
 
   const candidates = [
+    path.resolve(__dirname, '../../firebase-applet-config.json'),
     path.resolve(process.cwd(), 'firebase-applet-config.json'),
     path.resolve(process.cwd(), '../firebase-applet-config.json'),
     path.resolve(process.cwd(), '../../firebase-applet-config.json'),
@@ -21,10 +38,14 @@ function readFirebaseConfig(): { projectId: string; firestoreDatabaseId: string 
     try {
       if (!fs.existsSync(filePath)) continue;
       const raw = fs.readFileSync(filePath, 'utf8');
-      const parsed = JSON.parse(raw) as { projectId?: string; firestoreDatabaseId?: string };
-      const projectId = envProjectId || (typeof parsed.projectId === 'string' ? parsed.projectId.trim() : '');
+      const parsed = JSON.parse(raw);
+      const projectId =
+        envProjectId || (typeof parsed?.projectId === 'string' ? parsed.projectId.trim() : '');
       const firestoreDatabaseId =
-        envDbId || (typeof parsed.firestoreDatabaseId === 'string' ? parsed.firestoreDatabaseId.trim() : '');
+        envDbId ||
+        (typeof parsed?.firestoreDatabaseId === 'string'
+          ? parsed.firestoreDatabaseId.trim()
+          : '');
       if (projectId) {
         return { projectId, firestoreDatabaseId };
       }
@@ -36,22 +57,16 @@ function readFirebaseConfig(): { projectId: string; firestoreDatabaseId: string 
   return { projectId: envProjectId, firestoreDatabaseId: envDbId };
 }
 
-function readExplicitServiceAccount():
-  | { projectId?: string; clientEmail: string; privateKey: string }
-  | null {
-  const rawJson = (process.env.FIREBASE_SERVICE_ACCOUNT_KEY || '').trim();
+function readExplicitServiceAccount() {
+  const rawJson = stripWrappingQuotes(process.env.FIREBASE_SERVICE_ACCOUNT_KEY || '');
   if (rawJson) {
     try {
-      const parsed = JSON.parse(rawJson) as {
-        project_id?: string;
-        client_email?: string;
-        private_key?: string;
-      };
-      if (parsed.client_email && parsed.private_key) {
+      const parsed = JSON.parse(rawJson);
+      if (parsed?.client_email && parsed?.private_key) {
         return {
           projectId: parsed.project_id,
           clientEmail: parsed.client_email,
-          privateKey: parsed.private_key.replace(/\\n/g, '\n'),
+          privateKey: String(parsed.private_key).replace(/\\n/g, '\n'),
         };
       }
     } catch {
@@ -59,8 +74,8 @@ function readExplicitServiceAccount():
     }
   }
 
-  const clientEmail = (process.env.FIREBASE_CLIENT_EMAIL || '').trim();
-  const rawPrivateKey = (process.env.FIREBASE_PRIVATE_KEY || '').trim();
+  const clientEmail = stripWrappingQuotes(process.env.FIREBASE_CLIENT_EMAIL || '');
+  const rawPrivateKey = stripWrappingQuotes(process.env.FIREBASE_PRIVATE_KEY || '');
   if (clientEmail && rawPrivateKey) {
     return {
       clientEmail,
@@ -71,7 +86,7 @@ function readExplicitServiceAccount():
   return null;
 }
 
-export function getFirebaseAdminApp(): App {
+export function getFirebaseAdminApp() {
   if (getApps().length > 0) {
     return getApp();
   }
@@ -86,11 +101,11 @@ export function getFirebaseAdminApp(): App {
   return projectId ? initializeApp({ projectId }) : initializeApp();
 }
 
-export function getFirebaseAdminAuth(): Auth {
+export function getFirebaseAdminAuth() {
   return getAuth(getFirebaseAdminApp());
 }
 
-export function getFirebaseAdminFirestore(): Firestore {
+export function getFirebaseAdminFirestore() {
   const { firestoreDatabaseId } = readFirebaseConfig();
   const app = getFirebaseAdminApp();
   if (firestoreDatabaseId && firestoreDatabaseId !== '(default)') {
@@ -99,10 +114,10 @@ export function getFirebaseAdminFirestore(): Firestore {
   return getFirestore(app);
 }
 
-export function isAdminSdkPermissionOrCredentialError(err: unknown): boolean {
+export function isAdminSdkPermissionOrCredentialError(err) {
   const code =
     typeof err === 'object' && err !== null && 'code' in err
-      ? String((err as { code?: unknown }).code || '').toLowerCase()
+      ? String(err.code || '').toLowerCase()
       : '';
   const msg = (err instanceof Error ? err.message : String(err || '')).toLowerCase();
 

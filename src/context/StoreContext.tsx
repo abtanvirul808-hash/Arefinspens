@@ -1,6 +1,7 @@
 import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import {
   createUserWithEmailAndPassword,
+  deleteUser,
   EmailAuthProvider,
   getRedirectResult,
   linkWithCredential,
@@ -221,6 +222,11 @@ interface StoreContextValue {
   verifyEmailVerificationOtp: (otp: string) => Promise<AuthActionResult>;
   refreshEmailOtpStatus: () => Promise<void>;
   completeEmailVerificationSuccess: () => void;
+  cancelUnverifiedRegistration: (options?: {
+    reopenRegister?: boolean;
+    message?: string;
+  }) => Promise<void>;
+  registrationFormResetNonce: number;
   authLoading: boolean;
   isAuthModalOpen: boolean;
   setIsAuthModalOpen: (open: boolean) => void;
@@ -566,6 +572,51 @@ function readStorage<T>(key: string, fallback: T): T {
   }
 }
 
+interface PendingRegistrationProfile {
+  uid: string;
+  firstName: string;
+  lastName: string;
+  fullName: string;
+  username: string;
+  email: string;
+  phone: string;
+  studentClass: StudentClassLevel;
+}
+
+const PENDING_REGISTRATION_SESSION_KEY = 'arefin_pending_registration_v1';
+
+function readPendingRegistration(expectedUid?: string): PendingRegistrationProfile | null {
+  try {
+    const raw = sessionStorage.getItem(PENDING_REGISTRATION_SESSION_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<PendingRegistrationProfile>;
+    if (
+      !parsed ||
+      typeof parsed.uid !== 'string' ||
+      typeof parsed.username !== 'string' ||
+      typeof parsed.email !== 'string'
+    ) {
+      return null;
+    }
+    if (expectedUid && parsed.uid !== expectedUid) return null;
+    return parsed as PendingRegistrationProfile;
+  } catch {
+    return null;
+  }
+}
+
+function writePendingRegistration(profile: PendingRegistrationProfile | null): void {
+  try {
+    if (!profile) {
+      sessionStorage.removeItem(PENDING_REGISTRATION_SESSION_KEY);
+      return;
+    }
+    sessionStorage.setItem(PENDING_REGISTRATION_SESSION_KEY, JSON.stringify(profile));
+  } catch {
+    // Ignore storage quota / privacy mode issues
+  }
+}
+
 function readCachedCloudProducts(): Product[] | null {
   const cached = readStorage<Product[] | null>(STORAGE_KEYS.cloudProductsCache, null);
   if (!Array.isArray(cached) || cached.length === 0) return null;
@@ -679,10 +730,14 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const activeResetTokenIdRef = useRef<string | null>(null);
   const registrationOtpPendingRef = useRef<boolean>(false);
   const otpSendPromiseRef = useRef<Promise<AuthActionResult> | null>(null);
+  const pendingRegistrationRef = useRef<PendingRegistrationProfile | null>(
+    readPendingRegistration()
+  );
 
   const [isServerAdmin, setIsServerAdmin] = useState<boolean>(false);
   const [linkedProviderIds, setLinkedProviderIds] = useState<string[]>([]);
   const [, setAuthRefreshTick] = useState<number>(0);
+  const [registrationFormResetNonce, setRegistrationFormResetNonce] = useState<number>(0);
 
   const [emailOtpExpiresAtMs, setEmailOtpExpiresAtMs] = useState<number>(0);
   const [emailOtpResendAvailableAtMs, setEmailOtpResendAvailableAtMs] = useState<number>(0);
@@ -3385,6 +3440,125 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     return promise;
   };
 
+  const cleanupUnverifiedSignup = async (
+    overrideUser?: User | null,
+    options?: { clearForm?: boolean; reopenRegister?: boolean; message?: string }
+  ): Promise<void> => {
+    const targetUser = overrideUser || auth.currentUser || firebaseUser;
+    const pendingProfile =
+      (pendingRegistrationRef.current &&
+      (!targetUser || pendingRegistrationRef.current.uid === targetUser.uid)
+        ? pendingRegistrationRef.current
+        : null) || readPendingRegistration(targetUser?.uid);
+
+    if (targetUser && !targetUser.isAnonymous && !targetUser.emailVerified) {
+      let usernameToDelete = pendingProfile?.username?.trim().toLowerCase() || '';
+
+      if (!usernameToDelete) {
+        try {
+          const existingProfileSnap = await getDoc(doc(db, 'users', targetUser.uid));
+          if (existingProfileSnap.exists()) {
+            const rawUname = existingProfileSnap.data()?.username;
+            if (typeof rawUname === 'string' && rawUname.trim()) {
+              usernameToDelete = rawUname.trim().toLowerCase();
+            }
+          }
+        } catch {
+          // Non-blocking lookup
+        }
+      }
+
+      try {
+        const idToken = await targetUser.getIdToken();
+        await fetch('/api/auth/cancel-email-otp', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${idToken}`,
+          },
+        }).catch(() => {});
+      } catch {
+        // Non-blocking server OTP cleanup
+      }
+
+      if (usernameToDelete) {
+        try {
+          const unameSnap = await getDoc(doc(db, 'usernames', usernameToDelete));
+          if (unameSnap.exists() && unameSnap.data()?.uid === targetUser.uid) {
+            await deleteDoc(doc(db, 'usernames', usernameToDelete));
+          }
+        } catch {
+          // Non-blocking username cleanup
+        }
+      }
+
+      try {
+        await deleteDoc(doc(db, 'users', targetUser.uid));
+      } catch {
+        // Non-blocking profile cleanup
+      }
+
+      try {
+        await deleteUser(targetUser);
+      } catch {
+        await signOut(auth).catch(() => {});
+      }
+
+      setSavedPhonesByUid((prev) => {
+        if (!prev[targetUser.uid]) return prev;
+        const next = { ...prev };
+        delete next[targetUser.uid];
+        return next;
+      });
+    }
+
+    pendingRegistrationRef.current = null;
+    writePendingRegistration(null);
+    registrationOtpPendingRef.current = false;
+    otpSendPromiseRef.current = null;
+
+    if (!targetUser || !targetUser.emailVerified) {
+      setFirebaseUser(null);
+      setCloudUserProfile(null);
+      setLinkedProviderIds([]);
+      setIsServerAdmin(false);
+      setCloudAdminAllowed(false);
+    }
+
+    setHoldingVerifiedSuccess(false);
+    setEmailOtpExpiresAtMs(0);
+    setEmailOtpResendAvailableAtMs(0);
+    setEmailOtpAttemptsRemaining(5);
+    setEmailOtpInvalidated(false);
+    setEmailOtpStatusLoaded(false);
+    setEmailOtpLastError(null);
+    setAuthRefreshTick((v) => v + 1);
+
+    if (options?.clearForm !== false) {
+      setRegistrationFormResetNonce((v) => v + 1);
+    }
+    if (options?.reopenRegister) {
+      setAuthModalRequestedMode('register');
+      setIsAuthModalOpen(true);
+    }
+    if (options?.message) {
+      showToast(options.message);
+    }
+  };
+
+  const cancelUnverifiedRegistration = async (options?: {
+    reopenRegister?: boolean;
+    message?: string;
+  }): Promise<void> => {
+    await cleanupUnverifiedSignup(auth.currentUser || firebaseUser, {
+      clearForm: true,
+      reopenRegister: options?.reopenRegister,
+      message:
+        options?.message ||
+        'Verification cancelled — your unverified account, email, and username were deleted.',
+    });
+  };
+
   const verifyEmailVerificationOtp = async (otp: string): Promise<AuthActionResult> => {
     const targetUser = auth.currentUser || firebaseUser;
     if (!targetUser || targetUser.isAnonymous || !targetUser.email) {
@@ -3432,13 +3606,94 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       setHoldingVerifiedSuccess(true);
       await targetUser.reload().catch(() => {});
       await targetUser.getIdToken(true).catch(() => {});
-      setFirebaseUser(auth.currentUser || targetUser);
+
+      const verifiedUser = auth.currentUser || targetUser;
+      const pendingProfile =
+        (pendingRegistrationRef.current?.uid === verifiedUser.uid
+          ? pendingRegistrationRef.current
+          : null) || readPendingRegistration(verifiedUser.uid);
+
+      if (pendingProfile) {
+        try {
+          const existingProfileSnap = await getDoc(doc(db, 'users', verifiedUser.uid));
+          if (!existingProfileSnap.exists()) {
+            const batch = writeBatch(db);
+            batch.set(doc(db, 'users', verifiedUser.uid), {
+              uid: verifiedUser.uid,
+              firstName: pendingProfile.firstName,
+              lastName: pendingProfile.lastName,
+              fullName: pendingProfile.fullName,
+              username: pendingProfile.username,
+              email: pendingProfile.email,
+              phone: pendingProfile.phone,
+              studentClass: pendingProfile.studentClass,
+              authProvider: 'password',
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            });
+            batch.set(doc(db, 'usernames', pendingProfile.username), {
+              username: pendingProfile.username,
+              email: pendingProfile.email,
+              uid: verifiedUser.uid,
+              createdAt: serverTimestamp(),
+            });
+            await batch.commit();
+          }
+          setCloudUserProfile({
+            uid: verifiedUser.uid,
+            firstName: pendingProfile.firstName,
+            lastName: pendingProfile.lastName,
+            fullName: pendingProfile.fullName,
+            username: pendingProfile.username,
+            email: pendingProfile.email,
+            phone: pendingProfile.phone,
+            studentClass: pendingProfile.studentClass,
+            authProvider: 'password',
+          });
+          setSavedPhonesByUid((prev) => ({
+            ...prev,
+            [verifiedUser.uid]: pendingProfile.phone,
+          }));
+        } catch {
+          // If username was taken while OTP was pending, still persist the verified user profile cleanly
+          try {
+            await setDoc(doc(db, 'users', verifiedUser.uid), {
+              uid: verifiedUser.uid,
+              firstName: pendingProfile.firstName,
+              lastName: pendingProfile.lastName,
+              fullName: pendingProfile.fullName,
+              email: pendingProfile.email,
+              phone: pendingProfile.phone,
+              studentClass: pendingProfile.studentClass,
+              authProvider: 'password',
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            });
+            setCloudUserProfile({
+              uid: verifiedUser.uid,
+              firstName: pendingProfile.firstName,
+              lastName: pendingProfile.lastName,
+              fullName: pendingProfile.fullName,
+              email: pendingProfile.email,
+              phone: pendingProfile.phone,
+              studentClass: pendingProfile.studentClass,
+              authProvider: 'password',
+            });
+          } catch {
+            // Non-blocking fallback
+          }
+        }
+        pendingRegistrationRef.current = null;
+        writePendingRegistration(null);
+      }
+
+      setFirebaseUser(verifiedUser);
       setAuthRefreshTick((v) => v + 1);
       setEmailOtpExpiresAtMs(0);
       setEmailOtpResendAvailableAtMs(0);
       setEmailOtpAttemptsRemaining(5);
       setEmailOtpInvalidated(false);
-      void syncServerAdminSession(auth.currentUser || targetUser);
+      void syncServerAdminSession(verifiedUser);
 
       return { ok: true };
     } catch (err) {
@@ -3499,7 +3754,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       return { ok: false, error: 'Password must be at least 6 characters long.' };
     }
 
-    // 1. Check whether username already exists BEFORE creating Auth account
+    // 1. Check whether username already exists BEFORE creating temporary Auth session
     try {
       const existingUsernameSnap = await getDoc(doc(db, 'usernames', usernameLower));
       if (existingUsernameSnap.exists()) {
@@ -3520,7 +3775,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         };
       }
     } catch {
-      // Proceed to Firebase Auth & batch check if offline cache read fails
+      // Proceed to Firebase Auth & OTP verification
     }
 
     let createdUser: User | null = null;
@@ -3528,13 +3783,44 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     setEmailOtpStatusLoaded(false);
     setEmailOtpLastError(null);
     try {
-      const cred = await createUserWithEmailAndPassword(auth, email, password);
+      let cred;
+      try {
+        cred = await createUserWithEmailAndPassword(auth, email, password);
+      } catch (createErr) {
+        const createMsg = createErr instanceof Error ? createErr.message.toLowerCase() : '';
+        if (createMsg.includes('email-already-in-use')) {
+          // If an earlier signup never verified and abandoned with the same credentials, clear it and start fresh
+          let clearedAbandoned = false;
+          try {
+            const existingCred = await signInWithEmailAndPassword(auth, email, password);
+            if (existingCred.user.emailVerified) {
+              await signOut(auth).catch(() => {});
+              throw createErr;
+            }
+            await cleanupUnverifiedSignup(existingCred.user, { clearForm: false });
+            clearedAbandoned = true;
+          } catch (probeErr) {
+            const probeMsg = probeErr instanceof Error ? probeErr.message.toLowerCase() : '';
+            if (probeMsg.includes('email-already-in-use')) {
+              throw createErr;
+            }
+            if (!clearedAbandoned) {
+              throw createErr;
+            }
+          }
+          cred = await createUserWithEmailAndPassword(auth, email, password);
+        } else {
+          throw createErr;
+        }
+      }
+
       createdUser = cred.user;
       const fullName = `${firstName} ${lastName}`.trim().slice(0, 120);
       await updateProfile(cred.user, { displayName: fullName });
+      await cred.user.getIdToken(true).catch(() => {});
 
-      const batch = writeBatch(db);
-      batch.set(doc(db, 'users', cred.user.uid), {
+      // Keep profile & username strictly pending until the 6-digit email OTP is verified
+      const pendingProfile: PendingRegistrationProfile = {
         uid: cred.user.uid,
         firstName,
         lastName,
@@ -3543,53 +3829,35 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         email,
         phone: cleanPhone,
         studentClass,
-        authProvider: 'password',
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-      batch.set(doc(db, 'usernames', usernameLower), {
-        username: usernameLower,
-        email,
-        uid: cred.user.uid,
-        createdAt: serverTimestamp(),
-      });
-      await batch.commit();
-
+      };
+      pendingRegistrationRef.current = pendingProfile;
+      writePendingRegistration(pendingProfile);
       setIsServerAdmin(false);
-      setCloudUserProfile({
-        uid: cred.user.uid,
-        firstName,
-        lastName,
-        fullName,
-        username: usernameLower,
-        email,
-        phone: cleanPhone,
-        studentClass,
-        authProvider: 'password',
-      });
-      setSavedPhonesByUid((prev) => ({
-        ...prev,
-        [cred.user.uid]: cleanPhone,
-      }));
 
+      const otpSendResult = await sendEmailVerificationOtp(cred.user);
+      if (!otpSendResult.ok) {
+        // Could not send OTP — remove the temporary Auth user so no unverified account/email remains
+        await cleanupUnverifiedSignup(cred.user, { clearForm: false });
+        return {
+          ok: false,
+          error:
+            otpSendResult.error ||
+            'Could not send your 6-digit verification code. No account was created.',
+        };
+      }
+
+      registrationOtpPendingRef.current = false;
+      setEmailOtpStatusLoaded(true);
       setHoldingVerifiedSuccess(false);
       setIsAuthModalOpen(false);
       setAuthRefreshTick((v) => v + 1);
-
-      const otpSendResult = await sendEmailVerificationOtp(cred.user);
-      registrationOtpPendingRef.current = false;
-      setEmailOtpStatusLoaded(true);
-      if (otpSendResult.ok) {
-        showToast(`Account created! Enter the 6-digit code sent to ${email}.`);
-      } else {
-        showToast(
-          otpSendResult.error ||
-            'Account created! Complete your 6-digit email verification to continue.'
-        );
-      }
-      return { ok: true, emailSent: Boolean(otpSendResult.ok) };
+      showToast(`Verification code sent to ${email}. Enter the 6-digit OTP to finish creating your account.`);
+      return { ok: true, emailSent: true };
     } catch (err) {
       registrationOtpPendingRef.current = false;
+      pendingRegistrationRef.current = null;
+      writePendingRegistration(null);
+
       const rawMsg = err instanceof Error ? err.message : String(err || '');
       const lower = rawMsg.toLowerCase();
 
@@ -3602,7 +3870,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       }
 
       if (createdUser) {
-        await createdUser.delete().catch(() => {});
+        await cleanupUnverifiedSignup(createdUser, { clearForm: false }).catch(() => {});
       }
 
       if (lower.includes('operation-not-allowed')) {
@@ -3991,7 +4259,19 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
   const logoutDemoUser = async () => {
     try {
+      const current = auth.currentUser || firebaseUser;
+      if (current && !current.isAnonymous && !current.emailVerified) {
+        await cleanupUnverifiedSignup(current, {
+          clearForm: true,
+          message:
+            'Verification cancelled — your unverified account, email, and username were deleted.',
+        });
+        return;
+      }
+
       await signOut(auth);
+      pendingRegistrationRef.current = null;
+      writePendingRegistration(null);
       setFirebaseUser(null);
       setCloudUserProfile(null);
       setLinkedProviderIds([]);
@@ -4172,6 +4452,8 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         verifyEmailVerificationOtp,
         refreshEmailOtpStatus: () => refreshEmailOtpStatus(),
         completeEmailVerificationSuccess,
+        cancelUnverifiedRegistration,
+        registrationFormResetNonce,
         authLoading,
         isAuthModalOpen,
         setIsAuthModalOpen,
